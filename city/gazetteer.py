@@ -1,4 +1,5 @@
 from __future__ import annotations
+import functools
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +17,7 @@ def _seed_path(city_id: str) -> Path:
     return Path(__file__).parent / "seed" / f"{city_id}.json"
 
 
+@functools.lru_cache(maxsize=None)
 def load_neighborhoods(city_id: str) -> list[Neighborhood]:
     path = _seed_path(city_id)
     if not path.exists():

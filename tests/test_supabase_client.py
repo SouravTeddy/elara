@@ -1,4 +1,3 @@
-import os
 from unittest.mock import patch, MagicMock
 from db.supabase_client import get_supabase_client
 
