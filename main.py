@@ -4,7 +4,7 @@ import os
 import anthropic
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, Query
 
 from crawler.scheduler import register_crawl_jobs
 from db.supabase_client import get_supabase_client
@@ -37,3 +37,17 @@ def start_crawl_scheduler() -> None:
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok"}
+
+
+@app.get("/city-feed")
+def city_feed(city: str = Query(...)) -> list[dict]:
+    supabase = get_supabase_client()
+    if supabase is None:
+        return []
+    response = (
+        supabase.table("city_events")
+        .select("*")
+        .eq("city", city)
+        .execute()
+    )
+    return response.data
