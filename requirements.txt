@@ -1,0 +1,9 @@
+fastapi
+uvicorn
+requests
+python-dotenv
+anthropic
+supabase
+apscheduler
+trafilatura
+pytest
