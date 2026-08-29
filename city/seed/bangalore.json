@@ -1,0 +1,22 @@
+{
+  "id": "bangalore",
+  "name": "Bangalore",
+  "neighborhoods": [
+    {"id": "koramangala", "name": "Koramangala", "lat": 12.9352, "lon": 77.6245},
+    {"id": "hsr_layout", "name": "HSR Layout", "lat": 12.9121, "lon": 77.6446},
+    {"id": "indiranagar", "name": "Indiranagar", "lat": 12.9716, "lon": 77.6412},
+    {"id": "whitefield", "name": "Whitefield", "lat": 12.9698, "lon": 77.7500},
+    {"id": "jayanagar", "name": "Jayanagar", "lat": 12.9250, "lon": 77.5938},
+    {"id": "jp_nagar", "name": "JP Nagar", "lat": 12.9077, "lon": 77.5851},
+    {"id": "electronic_city", "name": "Electronic City", "lat": 12.8452, "lon": 77.6602},
+    {"id": "marathahalli", "name": "Marathahalli", "lat": 12.9569, "lon": 77.7011},
+    {"id": "malleswaram", "name": "Malleswaram", "lat": 13.0068, "lon": 77.5709},
+    {"id": "mg_road", "name": "MG Road", "lat": 12.9758, "lon": 77.6045},
+    {"id": "hebbal", "name": "Hebbal", "lat": 13.0358, "lon": 77.5970},
+    {"id": "yelahanka", "name": "Yelahanka", "lat": 13.1005, "lon": 77.5963},
+    {"id": "btm_layout", "name": "BTM Layout", "lat": 12.9166, "lon": 77.6101},
+    {"id": "rajajinagar", "name": "Rajajinagar", "lat": 12.9911, "lon": 77.5529},
+    {"id": "bannerghatta_road", "name": "Bannerghatta Road", "lat": 12.8845, "lon": 77.5972},
+    {"id": "lalbagh", "name": "Lalbagh", "lat": 12.9507, "lon": 77.5848}
+  ]
+}
