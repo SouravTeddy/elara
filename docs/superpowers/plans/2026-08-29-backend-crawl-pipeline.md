@@ -1284,10 +1284,22 @@ def test_run_crawl_cycle_handles_no_supabase_client(
     mock_find_neighborhood,
 ):
     """When supabase_client is None (local/dev mode), the pipeline still
-    runs search/fetch/extract but skips the write step without crashing."""
-    mock_neighborhood_names.return_value = []
-    mock_search_news.return_value = []
+    runs search/fetch/extract but skips the write step without crashing.
+    Uses non-empty search/extract results so this actually exercises the
+    "extracted but not written" path, rather than trivially passing because
+    there was nothing to write in the first place."""
+    mock_neighborhood_names.return_value = ["Lalbagh"]
+    mock_find_neighborhood.return_value = MagicMock(id="lalbagh")
+    mock_search_news.return_value = [
+        SearchResult(title="Rally at Lalbagh", link="https://example.com/rally", snippet="...")
+    ]
     mock_search_web.return_value = []
+    mock_fetch.return_value = "fetched article text"
+    mock_extract_news.return_value = ExtractedNewsItem(
+        category="protest", neighborhood="Lalbagh", headline="Rally at Lalbagh",
+        subtitle="Citizens protest.", confidence="high", source_language="English",
+        event_time=None,
+    )
 
     summary = run_crawl_cycle(
         city_id="bangalore",
@@ -1297,6 +1309,11 @@ def test_run_crawl_cycle_handles_no_supabase_client(
         serper_api_key="fake-key",
     )
 
+    # The pipeline ran all the way through extraction (proving None-supabase
+    # doesn't short-circuit early)...
+    assert summary.fetched == 1
+    assert summary.extracted == 1
+    # ...but genuinely skipped the write step rather than crashing on it.
     assert summary.written == 0
 ```
 
