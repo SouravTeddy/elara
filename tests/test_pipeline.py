@@ -1,5 +1,5 @@
 from unittest.mock import patch, MagicMock
-from crawler.pipeline import run_crawl_cycle, CrawlSummary
+from crawler.pipeline import run_crawl_cycle, CrawlSummary, _validate_event_time
 from crawler.search import SearchResult
 from crawler.extract_news import ExtractedNewsItem
 from crawler.extract_events import ExtractedEvent
@@ -62,6 +62,13 @@ def test_run_crawl_cycle_writes_news_and_event_rows(
     # frontend's neighborhood -> coordinates lookup deterministic.
     written_neighborhoods = {call.args[0]["neighborhood"] for call in upsert_calls}
     assert written_neighborhoods == {"lalbagh"}
+    # The table's primary key is `id` (a generated UUID never supplied in
+    # the row); without an explicit conflict target PostgREST resolves
+    # against the primary key, finds no conflict, and attempts a plain
+    # INSERT that violates the `dedupe_key` unique constraint. Every upsert
+    # must target dedupe_key explicitly.
+    for call in upsert_calls:
+        assert call.kwargs.get("on_conflict") == "dedupe_key"
 
 
 @patch("crawler.pipeline.find_neighborhood")
@@ -147,3 +154,163 @@ def test_run_crawl_cycle_handles_no_supabase_client(
     assert summary.extracted == 1
     # ...but genuinely skipped the write step rather than crashing on it.
     assert summary.written == 0
+
+
+def test_validate_event_time_accepts_iso():
+    assert _validate_event_time("2026-08-30T18:00:00") == "2026-08-30T18:00:00"
+
+
+def test_validate_event_time_rejects_malformed_text():
+    assert _validate_event_time("Aug 30, 6pm") is None
+
+
+def test_validate_event_time_handles_none():
+    assert _validate_event_time(None) is None
+
+
+@patch("crawler.pipeline.find_neighborhood")
+@patch("crawler.pipeline.neighborhood_names")
+@patch("crawler.pipeline.extract_events_list")
+@patch("crawler.pipeline.extract_news_item")
+@patch("crawler.pipeline.fetch_article_text")
+@patch("crawler.pipeline.search_web")
+@patch("crawler.pipeline.search_news")
+def test_run_crawl_cycle_writes_none_for_malformed_event_time(
+    mock_search_news,
+    mock_search_web,
+    mock_fetch,
+    mock_extract_news,
+    mock_extract_events,
+    mock_neighborhood_names,
+    mock_find_neighborhood,
+):
+    """The LLM prompt asks for ISO time or null, but nothing enforces that.
+    A malformed event_time string must never crash the pipeline or be
+    written verbatim into the timestamptz column — it must be coerced to
+    None instead."""
+    mock_neighborhood_names.return_value = ["Lalbagh"]
+    mock_find_neighborhood.return_value = MagicMock(id="lalbagh")
+    mock_search_news.return_value = [
+        SearchResult(title="Rally at Lalbagh", link="https://example.com/rally", snippet="...")
+    ]
+    mock_search_web.return_value = []
+    mock_fetch.return_value = "fetched article text"
+    mock_extract_news.return_value = ExtractedNewsItem(
+        category="protest", neighborhood="Lalbagh", headline="Rally at Lalbagh",
+        subtitle="Citizens protest.", confidence="high", source_language="English",
+        event_time="tomorrow evening",  # malformed, not ISO 8601
+    )
+
+    mock_supabase = MagicMock()
+
+    summary = run_crawl_cycle(
+        city_id="bangalore",
+        city_name="Bangalore",
+        supabase_client=mock_supabase,
+        anthropic_client=MagicMock(),
+        serper_api_key="fake-key",
+    )
+
+    assert summary.written == 1
+    written_row = mock_supabase.table.return_value.upsert.call_args_list[0].args[0]
+    assert written_row["event_time"] is None
+
+
+@patch("crawler.pipeline.find_neighborhood")
+@patch("crawler.pipeline.neighborhood_names")
+@patch("crawler.pipeline.extract_events_list")
+@patch("crawler.pipeline.extract_news_item")
+@patch("crawler.pipeline.fetch_article_text")
+@patch("crawler.pipeline.search_web")
+@patch("crawler.pipeline.search_news")
+def test_run_crawl_cycle_continues_after_search_failure(
+    mock_search_news,
+    mock_search_web,
+    mock_fetch,
+    mock_extract_news,
+    mock_extract_events,
+    mock_neighborhood_names,
+    mock_find_neighborhood,
+):
+    """A raised exception from search_news for one query template must not
+    abort the whole cycle — later templates and Path B must still run."""
+    mock_neighborhood_names.return_value = ["Lalbagh"]
+    mock_find_neighborhood.return_value = MagicMock(id="lalbagh")
+
+    def flaky_search_news(query, api_key):
+        if query == "Bangalore":
+            raise RuntimeError("Serper 500")
+        return [
+            SearchResult(title="Traffic jam", link="https://example.com/traffic", snippet="...")
+        ]
+
+    mock_search_news.side_effect = flaky_search_news
+    mock_search_web.return_value = []
+    mock_fetch.return_value = "fetched article text"
+    mock_extract_news.return_value = ExtractedNewsItem(
+        category="traffic", neighborhood="Lalbagh", headline="Traffic jam",
+        subtitle="Bad traffic.", confidence="high", source_language="English",
+        event_time=None,
+    )
+
+    summary = run_crawl_cycle(
+        city_id="bangalore",
+        city_name="Bangalore",
+        supabase_client=MagicMock(),
+        anthropic_client=MagicMock(),
+        serper_api_key="fake-key",
+    )
+
+    # The failing "Bangalore" template raised, but "Bangalore protest" and
+    # "Bangalore traffic" still ran and produced a written row.
+    assert summary.written >= 1
+
+
+@patch("crawler.pipeline.find_neighborhood")
+@patch("crawler.pipeline.neighborhood_names")
+@patch("crawler.pipeline.extract_events_list")
+@patch("crawler.pipeline.extract_news_item")
+@patch("crawler.pipeline.fetch_article_text")
+@patch("crawler.pipeline.search_web")
+@patch("crawler.pipeline.search_news")
+def test_run_crawl_cycle_continues_after_write_failure(
+    mock_search_news,
+    mock_search_web,
+    mock_fetch,
+    mock_extract_news,
+    mock_extract_events,
+    mock_neighborhood_names,
+    mock_find_neighborhood,
+):
+    """A raised exception from _write_row (e.g. a Postgres error) for one
+    result must not abort the whole cycle — later results must still be
+    processed."""
+    mock_neighborhood_names.return_value = ["Lalbagh"]
+    mock_find_neighborhood.return_value = MagicMock(id="lalbagh")
+    mock_search_news.return_value = [
+        SearchResult(title="Rally one", link="https://example.com/one", snippet="..."),
+        SearchResult(title="Rally two", link="https://example.com/two", snippet="..."),
+    ]
+    mock_search_web.return_value = []
+    mock_fetch.return_value = "fetched article text"
+    mock_extract_news.return_value = ExtractedNewsItem(
+        category="protest", neighborhood="Lalbagh", headline="Rally",
+        subtitle="Citizens protest.", confidence="high", source_language="English",
+        event_time=None,
+    )
+
+    mock_supabase = MagicMock()
+    mock_supabase.table.return_value.upsert.return_value.execute.side_effect = [
+        RuntimeError("Postgres error"), None,
+    ]
+
+    summary = run_crawl_cycle(
+        city_id="bangalore",
+        city_name="Bangalore",
+        supabase_client=mock_supabase,
+        anthropic_client=MagicMock(),
+        serper_api_key="fake-key",
+    )
+
+    # First result's write raised; second result's write still happened.
+    assert summary.written == 1

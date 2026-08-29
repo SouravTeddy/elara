@@ -1,5 +1,7 @@
 from __future__ import annotations
 import hashlib
+import logging
+from datetime import datetime
 from dataclasses import dataclass
 
 from crawler.search import search_news, search_web
@@ -9,12 +11,18 @@ from crawler.extract_events import extract_events_list
 from crawler.dedupe import is_duplicate, canonical_url
 from city.gazetteer import neighborhood_names, find_neighborhood
 
+logger = logging.getLogger(__name__)
+
 _NEWS_QUERIES = ["{city}", "{city} protest", "{city} traffic"]
 _EVENT_QUERIES = ["events in {city} today"]
 
 
 @dataclass
 class CrawlSummary:
+    # NOTE: `extracted` semantics differ by path — on the news path (Path A)
+    # it increments once per successfully-extracted article (1:1 with rows
+    # written), but on the events path (Path B) it increments once per PAGE
+    # that yielded any non-empty events list, not once per event.
     city_id: str
     searched: int
     fetched: int
@@ -36,11 +44,33 @@ def _resolve_neighborhood_id(city_id: str, extracted_name: str | None) -> str | 
     if not extracted_name:
         return None
     match = find_neighborhood(city_id, extracted_name)
-    return match.id if match else None
+    if match is None:
+        logger.debug(
+            "No gazetteer match for extracted neighborhood '%s' in %s",
+            extracted_name, city_id,
+        )
+        return None
+    return match.id
+
+
+def _validate_event_time(event_time: str | None) -> str | None:
+    """The LLM is prompted to return an ISO 8601 time string or null, but
+    nothing enforces that — it will sometimes return non-ISO free text
+    (e.g. "Aug 30, 6pm"). The `event_time` column is `timestamptz`, so
+    writing unvalidated text would raise a Postgres type error. Parse it
+    defensively and fall back to None (never raise) on anything that isn't
+    a valid ISO 8601 datetime."""
+    if not event_time:
+        return None
+    try:
+        datetime.fromisoformat(event_time)
+    except (ValueError, TypeError):
+        return None
+    return event_time
 
 
 def _write_row(supabase_client, row: dict) -> None:
-    supabase_client.table("city_events").upsert(row).execute()
+    supabase_client.table("city_events").upsert(row, on_conflict="dedupe_key").execute()
 
 
 def run_crawl_cycle(
@@ -52,6 +82,13 @@ def run_crawl_cycle(
 ) -> CrawlSummary:
     neighborhoods = neighborhood_names(city_id)
 
+    if supabase_client is None:
+        logger.warning(
+            "supabase_client is None (Supabase env vars missing) — crawl "
+            "results for %s will be extracted but not persisted",
+            city_id,
+        )
+
     searched = 0
     fetched = 0
     extracted = 0
@@ -61,75 +98,97 @@ def run_crawl_cycle(
 
     # Path A: news / protest / traffic
     for template in _NEWS_QUERIES:
-        results = search_news(template.format(city=city_name), api_key=serper_api_key)
+        query = template.format(city=city_name)
+        try:
+            results = search_news(query, api_key=serper_api_key)
+        except Exception:
+            logger.exception("search_news failed for query '%s'", query)
+            continue
         searched += len(results)
         for result in results:
-            if is_duplicate(result.title, result.link, seen_urls, seen_titles):
-                continue
-            text = fetch_article_text(result.link)
-            if not text:
-                continue
-            fetched += 1
-            item = extract_news_item(text, neighborhoods, anthropic_client)
-            if not item:
-                continue
-            extracted += 1
-            seen_urls.add(canonical_url(result.link))
-            seen_titles.append(result.title)
+            try:
+                if is_duplicate(result.title, result.link, seen_urls, seen_titles):
+                    continue
+                seen_urls.add(canonical_url(result.link))
+                seen_titles.append(result.title)
 
-            row = {
-                "city": city_id,
-                "neighborhood": _resolve_neighborhood_id(city_id, item.neighborhood),
-                "category": item.category,
-                "headline": item.headline,
-                "subtitle": item.subtitle,
-                "source_url": result.link,
-                "source_name": result.source,
-                "event_time": item.event_time,
-                "confidence": item.confidence,
-                "source_language": item.source_language,
-                "dedupe_key": _dedupe_key(result.link, item.headline),
-            }
-            if supabase_client is not None:
-                _write_row(supabase_client, row)
-                written += 1
-
-    # Path B: events
-    for template in _EVENT_QUERIES:
-        results = search_web(template.format(city=city_name), api_key=serper_api_key)
-        searched += len(results)
-        for result in results:
-            if is_duplicate(result.title, result.link, seen_urls, seen_titles):
-                continue
-            text = fetch_article_text(result.link)
-            if not text:
-                continue
-            fetched += 1
-            events = extract_events_list(text, neighborhoods, anthropic_client)
-            if events:
+                text = fetch_article_text(result.link)
+                if not text:
+                    continue
+                fetched += 1
+                item = extract_news_item(text, neighborhoods, anthropic_client)
+                if not item:
+                    continue
                 extracted += 1
-            seen_urls.add(canonical_url(result.link))
-            seen_titles.append(result.title)
 
-            for event in events:
                 row = {
                     "city": city_id,
-                    "neighborhood": _resolve_neighborhood_id(city_id, event.neighborhood),
-                    "category": "event",
-                    "headline": event.headline,
-                    "subtitle": event.subtitle,
+                    "neighborhood": _resolve_neighborhood_id(city_id, item.neighborhood),
+                    "category": item.category,
+                    "headline": item.headline,
+                    "subtitle": item.subtitle,
                     "source_url": result.link,
                     "source_name": result.source,
-                    "event_time": None,
-                    "confidence": event.confidence,
-                    "source_language": "English",
-                    "dedupe_key": _dedupe_key(result.link, event.headline),
+                    "event_time": _validate_event_time(item.event_time),
+                    "confidence": item.confidence,
+                    "source_language": item.source_language,
+                    "dedupe_key": _dedupe_key(result.link, item.headline),
                 }
                 if supabase_client is not None:
                     _write_row(supabase_client, row)
                     written += 1
+            except Exception:
+                logger.exception("Failed to process news result '%s'", result.link)
+                continue
 
-    return CrawlSummary(
+    # Path B: events
+    for template in _EVENT_QUERIES:
+        query = template.format(city=city_name)
+        try:
+            results = search_web(query, api_key=serper_api_key)
+        except Exception:
+            logger.exception("search_web failed for query '%s'", query)
+            continue
+        searched += len(results)
+        for result in results:
+            try:
+                if is_duplicate(result.title, result.link, seen_urls, seen_titles):
+                    continue
+                seen_urls.add(canonical_url(result.link))
+                seen_titles.append(result.title)
+
+                text = fetch_article_text(result.link)
+                if not text:
+                    continue
+                fetched += 1
+                events = extract_events_list(text, neighborhoods, anthropic_client)
+                if events:
+                    extracted += 1
+
+                for event in events:
+                    row = {
+                        "city": city_id,
+                        "neighborhood": _resolve_neighborhood_id(city_id, event.neighborhood),
+                        "category": "event",
+                        "headline": event.headline,
+                        "subtitle": event.subtitle,
+                        "source_url": result.link,
+                        "source_name": result.source,
+                        "event_time": None,
+                        "confidence": event.confidence,
+                        "source_language": "English",
+                        "dedupe_key": _dedupe_key(result.link, event.headline),
+                    }
+                    if supabase_client is not None:
+                        _write_row(supabase_client, row)
+                        written += 1
+            except Exception:
+                logger.exception("Failed to process event result '%s'", result.link)
+                continue
+
+    summary = CrawlSummary(
         city_id=city_id, searched=searched, fetched=fetched,
         extracted=extracted, written=written,
     )
+    logger.info("Crawl complete for %s: %s", city_id, summary)
+    return summary
