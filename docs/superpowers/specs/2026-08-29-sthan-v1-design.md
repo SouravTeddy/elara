@@ -84,6 +84,11 @@ city_events (
   event_time    timestamptz null,   -- when the thing happens/happened, if known
   fetched_at    timestamptz,
   confidence    text,               -- 'high' | 'low'
+  source_language text,             -- detected original language, e.g. 'Kannada',
+                                     -- 'Hindi', 'English' — display defaults to the
+                                     -- English headline/subtitle regardless; this is
+                                     -- metadata for a possible future native-language
+                                     -- toggle, not used in v1 UI
   dedupe_key    text                -- normalized-title hash, cross-source merge
 )
 ```
@@ -124,20 +129,56 @@ award points.
 
 ## Ingestion pipeline detail
 
-1. **Search** — 8 templates per city per cycle via Serper.dev, returning
-   `{title, snippet, link, date}` per result.
+**Validated against real data on 2026-08-29** (see POC Validation section below)
+— the pipeline has two parallel source/extraction paths, not one uniform
+path as originally sketched.
+
+### Path A: news, protest, traffic
+
+1. **Search** — Serper.dev's **`/news` endpoint** (not generic `/search`),
+   queried per city with terms like `"Bangalore"`, `"Bangalore protest"`,
+   `"Bangalore traffic"`. This endpoint returns individual, dated, real
+   articles by construction (it mirrors Google News) — generic web search
+   was tested first and predominantly returned homepage/hub pages instead
+   of individual stories, which made neighborhood extraction fail. `/news`
+   fixed this completely in testing.
 2. **Dedup** — by canonical `source_url` first, then a normalized-title
    similarity check so the same story from two outlets doesn't produce two
    pins.
-3. **Fetch** — pull full article HTML for each new URL (readability-style
-   text extraction), same trust level as the `_fetch_walk_route` /
-   `_fetch_overpass` helpers already in Uncover Roads' `main.py`.
-4. **Extract** — one Claude Haiku 4.5 call per article. Given the article
-   text and the city's known neighborhood list, returns
+3. **Fetch** — pull full article HTML for each new URL (plain `requests`
+   call plus tag-stripping; a real extraction library like `trafilatura`
+   is recommended for production over the regex-based approach used in the
+   POC). Same trust level as the `_fetch_walk_route` / `_fetch_overpass`
+   helpers already in Uncover Roads' `main.py`. Validated against real
+   Indian news sites — only BookMyShow returned a 403 in testing.
+4. **Extract (single-item mode)** — one Claude Haiku 4.5 call per article.
+   Given the article text and the city's known neighborhood list, returns
    `{category, neighborhood_or_null, headline, subtitle, confidence,
-   event_time_or_null}`. Falls back to dropping the article (never crashes
-   the pipeline) on a parse failure, mirroring `engine/narrator.py`'s
-   graceful-fallback pattern.
+   source_language, event_time_or_null}`. The prompt explicitly instructs
+   English output regardless of source language — validated against a real
+   Kannada-language article, which correctly translated and geo-tagged.
+   Falls back to dropping the article (never crashes the pipeline) on a
+   parse failure, mirroring `engine/narrator.py`'s graceful-fallback
+   pattern.
+
+### Path B: events
+
+1. **Search** — Serper.dev's generic `/search` endpoint with queries like
+   `"events in Bangalore today"`. Unlike Path A, generic search works fine
+   here — event-listing sites (HighApe, District.in, venue/org event pages)
+   are exactly what these queries surface.
+2. **Fetch** — same as Path A.
+3. **Extract (list mode)** — a *different* prompt shape from Path A: since
+   one listing page contains many distinct events, the extraction call asks
+   for a JSON **array** of up to 5 named events per page (not one summary
+   object). This was the fix that made events extraction work — the first
+   attempt asked for a single summary of the whole page and got a
+   near-useless blob ("multiple events across the city"); switching to
+   "list the distinct named events on this page" produced clean, individual,
+   correctly neighborhood-tagged results in testing.
+
+### Shared steps (both paths)
+
 5. **Geocode** — dictionary lookup only, `neighborhood_id → (lat, lon)`.
 6. **Write** — upsert into `city_events` keyed by `dedupe_key`.
 7. **Expire** — category-aware TTL (news/traffic: ~12-24h; events: keep
@@ -234,6 +275,39 @@ GitHub, and general web search — no existing app, product, or company found
 under this name as of 2026-08-29. This is a sanity check, not a formal
 trademark clearance; a proper clearance search is recommended before any
 public launch or trademark filing.
+
+## POC validation (2026-08-29)
+
+Before writing the full implementation plan, five throwaway scripts (not
+part of the real codebase, no tests) validated the riskiest assumptions
+against real data:
+
+1. Generic `/search` for news queries mostly returned homepage/hub pages,
+   not individual articles — this would have broken neighborhood extraction
+   if built as originally planned.
+2. Serper's `/news` endpoint fixed this completely — every result was a
+   real, individual, dated article. Two real articles (a Lalbagh protest
+   story, a Hebbal tunnel traffic story) were fetched and extracted
+   end-to-end, both came back with correct category, correct neighborhood,
+   and clean headline/subtitle.
+3. Generic `/search` for **events** (as opposed to news) works fine as-is —
+   event-listing pages are exactly what those queries surface. The fix
+   needed was in the extraction prompt (list mode, not summary mode): three
+   listing pages (HighApe, District.in, Bangalore International Centre)
+   produced 15 real, distinct, dated events, several correctly
+   neighborhood-tagged.
+4. Full-article HTML fetching works with a plain `requests` call against
+   real Indian news/event sites — only BookMyShow returned a 403 across the
+   whole test run.
+5. A real Kannada-language article was fetched and correctly translated to
+   clean English with accurate categorization and neighborhood detection,
+   confirming multilingual sources are handled transparently.
+
+A working visual check (5 real extracted results plotted on an actual
+Bangalore map, tap-to-see-detail) confirmed the full pipeline — search,
+fetch, extract, geocode-by-dictionary, plot — works end to end. Pin/popup
+visual design in that check was intentionally left unstyled, per the
+deferred design pass noted above.
 
 ## Open questions (deliberately deferred)
 
