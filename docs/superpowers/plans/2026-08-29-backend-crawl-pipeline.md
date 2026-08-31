@@ -1,8 +1,8 @@
-# Sthan Backend Crawl Pipeline Implementation Plan
+# Elara Backend Crawl Pipeline Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Build the backend crawl/extraction/serving pipeline for Sthan's
+**Goal:** Build the backend crawl/extraction/serving pipeline for Elara's
 Bangalore launch — search, fetch, LLM-extract, geocode-by-dictionary, cache,
 and serve news/protest/traffic/event pins as JSON. No frontend in this plan.
 
@@ -35,7 +35,7 @@ text extraction), `anthropic` (Claude Haiku 4.5), `supabase-py`,
 ## File Structure
 
 ```
-sthan/
+elara/
   main.py                    # FastAPI app: /health, /city-feed
   requirements.txt
   Procfile
@@ -669,7 +669,7 @@ from __future__ import annotations
 import requests
 import trafilatura
 
-_USER_AGENT = "Mozilla/5.0 (compatible; SthanBot/0.1; +https://sthan.app)"
+_USER_AGENT = "Mozilla/5.0 (compatible; ElaraBot/0.1; +https://elara.app)"
 
 
 def fetch_article_text(url: str, timeout: int = 10) -> str | None:
@@ -1081,7 +1081,7 @@ Expected: FAIL — `ModuleNotFoundError: No module named 'db'`
 
 ```sql
 -- db/schema.sql
--- Run manually against the Sthan Supabase project. Not auto-applied by any
+-- Run manually against the Elara Supabase project. Not auto-applied by any
 -- code in this repo.
 
 create table if not exists city_events (

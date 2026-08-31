@@ -1,4 +1,4 @@
--- Run manually against the Sthan Supabase project. Not auto-applied by any
+-- Run manually against the Elara Supabase project. Not auto-applied by any
 -- code in this repo.
 
 create table if not exists city_events (

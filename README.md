@@ -1,4 +1,4 @@
-# Sthan Backend Crawl Pipeline
+# Elara Backend Crawl Pipeline
 
 FastAPI service that periodically crawls news, protest, traffic, and event
 listings for monitored cities, extracts structured data via Anthropic

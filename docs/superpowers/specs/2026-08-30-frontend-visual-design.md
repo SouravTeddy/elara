@@ -1,10 +1,10 @@
-# Sthan — Frontend Visual & Interaction Design (v1)
+# Elara — Frontend Visual & Interaction Design (v1)
 
 Captures every design decision made during the screen-by-screen visual pass,
 after the backend crawl pipeline (see `2026-08-29-backend-crawl-pipeline.md`)
 was built and validated with real data. This is the source of truth for the
 actual frontend build — supersedes the rougher interaction sketches in the
-original `2026-08-29-sthan-v1-design.md` wherever they conflict.
+original `2026-08-29-elara-v1-design.md` wherever they conflict.
 
 ## Visual identity
 

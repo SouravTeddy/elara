@@ -27,7 +27,7 @@ def fetch_article_text(url: str) -> str | None:
     try:
         resp = requests.get(
             url,
-            headers={"User-Agent": "Mozilla/5.0 (compatible; SthanPOC/0.1)"},
+            headers={"User-Agent": "Mozilla/5.0 (compatible; ElaraPOC/0.1)"},
             timeout=10,
         )
         resp.raise_for_status()

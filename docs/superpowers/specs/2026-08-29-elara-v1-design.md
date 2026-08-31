@@ -1,8 +1,8 @@
-# Sthan — v1 Design
+# Elara — v1 Design
 
 ## What this is
 
-Sthan is a map-first app: open it, pick a city (Bangalore first), and see what's
+Elara is a map-first app: open it, pick a city (Bangalore first), and see what's
 happening right now — events, breaking news, protests/rallies, traffic
 incidents — as pins on a live map. No login. No places/landmarks/cafes (that's
 a different product's job). Data can be up to ~30 minutes stale; it does not
@@ -24,7 +24,7 @@ international cities, tying into a future Pro tier.
 
 ## Relationship to Uncover Roads
 
-Sthan is a fully separate codebase, GitHub repo, Supabase project, Railway
+Elara is a fully separate codebase, GitHub repo, Supabase project, Railway
 service, and Vercel project — deliberately isolated so nothing here can affect
 Uncover Roads' schema, deploys, or uptime. It reuses:
 
@@ -200,7 +200,7 @@ zero per-load cost, unlike Google Maps JS API ($7/1,000 loads past a 10K/mo
 free tier, and the only cost line in this whole system that would otherwise
 scale with users rather than cities).
 
-Unlike Uncover Roads' `MapScreen.tsx`, Sthan mounts a minimal stack: base
+Unlike Uncover Roads' `MapScreen.tsx`, Elara mounts a minimal stack: base
 renderer + one pin layer + one popup component. No filter bars, search
 overlays, multi-city headers, or area-blob layers — the "heavy" feeling in
 Uncover Roads comes from that stack of simultaneously-mounted systems, not
@@ -270,7 +270,7 @@ Maps JS API alternative would.
 
 ## Naming
 
-Product name: **Sthan** (Sanskrit: "place"). Checked against app stores,
+Product name: **Elara** (Sanskrit: "place"). Checked against app stores,
 GitHub, and general web search — no existing app, product, or company found
 under this name as of 2026-08-29. This is a sanity check, not a formal
 trademark clearance; a proper clearance search is recommended before any

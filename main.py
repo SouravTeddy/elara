@@ -6,6 +6,7 @@ import anthropic
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
 from fastapi import FastAPI, Query
+from fastapi.middleware.cors import CORSMiddleware
 
 from city.gazetteer import load_neighborhoods
 from crawler.scheduler import register_crawl_jobs
@@ -16,6 +17,14 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 app = FastAPI()
+# Dev-only: wide open for local prototyping. Tighten to the real frontend
+# origin before this ever goes to production.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET"],
+    allow_headers=["*"],
+)
 _scheduler = BackgroundScheduler()
 
 _MONITORED_CITIES = [("bangalore", "Bangalore")]

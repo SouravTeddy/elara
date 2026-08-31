@@ -14,8 +14,8 @@ class ExtractedNewsItem:
     event_time: str | None
 
 
-def _build_prompt(article_text: str, neighborhoods: list[str]) -> str:
-    return f"""You are extracting structured data from a news article about a city in India. The article may be written in Kannada, Hindi, or English.
+def _build_prompt(article_text: str, neighborhoods: list[str], city_name: str) -> str:
+    return f"""You are extracting structured data from a news article, filtering specifically for stories about {city_name}, India. The article may be written in Kannada, Hindi, or English.
 
 Known neighborhoods (pick one if mentioned, or null if unclear):
 {", ".join(neighborhoods)}
@@ -23,10 +23,32 @@ Known neighborhoods (pick one if mentioned, or null if unclear):
 Article text:
 {article_text[:6000]}
 
+First check relevance: is this article specifically about {city_name} — a real
+local event, story, or development happening in or directly affecting
+{city_name}? A story about a different Indian city, generic national news
+with no {city_name}-specific angle, or an article that only mentions
+{city_name} in passing does NOT count. If it isn't genuinely about
+{city_name}, respond with exactly {{"relevant": false}} and nothing else.
+
 Regardless of the source article's language, write the headline and subtitle in clear English.
 
+Use these category rules to pick the closest fit — pick exactly one, even if
+a story touches more than one theme:
+- "business": company/startup/market/real-estate/economy stories (funding
+  rounds, layoffs, IPOs, new offices, RBI/market moves)
+- "civic": local infrastructure and municipal-services stories (potholes,
+  BBMP/BWSSB work, water supply, power cuts, garbage collection, road/park
+  maintenance) — factual reporting on city upkeep, not a safety warning
+- "crime": reported crimes, arrests, or investigations (theft, assault,
+  fraud, police action) — report only what the article states, don't imply
+  an ongoing danger
+- "protest": rallies, strikes, demonstrations
+- "traffic": accidents, closures, congestion reported as a news story
+- "news": anything else — general/political/civic-policy stories that don't
+  fit the categories above
+
 Return ONLY valid JSON with this exact shape:
-{{"category": "news|protest|traffic", "neighborhood": "<one of the known neighborhoods, or null>", "headline": "<short, clean English title, max 12 words>", "subtitle": "<one-line English summary, max 25 words>", "confidence": "high|low", "source_language": "<detected language of the original article>", "event_time": "<ISO time if a specific future event time is mentioned, else null>"}}"""
+{{"category": "news|protest|traffic|business|civic|crime", "neighborhood": "<one of the known neighborhoods, or null>", "headline": "<short, clean English title, max 12 words>", "subtitle": "<a fuller 2-sentence English summary covering what happened and why it matters, 30-45 words>", "confidence": "high|low", "source_language": "<detected language of the original article>", "event_time": "<ISO time if a specific future event time is mentioned, else null>"}}"""
 
 
 def _strip_code_fences(text: str) -> str:
@@ -39,16 +61,18 @@ def _strip_code_fences(text: str) -> str:
 
 
 def extract_news_item(
-    article_text: str, neighborhoods: list[str], client
+    article_text: str, neighborhoods: list[str], client, city_name: str
 ) -> ExtractedNewsItem | None:
     try:
         response = client.messages.create(
             model="claude-haiku-4-5-20251001",
             max_tokens=300,
-            messages=[{"role": "user", "content": _build_prompt(article_text, neighborhoods)}],
+            messages=[{"role": "user", "content": _build_prompt(article_text, neighborhoods, city_name)}],
         )
         text = _strip_code_fences(response.content[0].text)
         data = json.loads(text)
+        if data.get("relevant") is False:
+            return None
         return ExtractedNewsItem(
             category=data["category"],
             neighborhood=data.get("neighborhood"),

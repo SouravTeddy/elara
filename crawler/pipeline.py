@@ -13,7 +13,10 @@ from city.gazetteer import neighborhood_names, find_neighborhood
 
 logger = logging.getLogger(__name__)
 
-_NEWS_QUERIES = ["{city}", "{city} protest", "{city} traffic"]
+_NEWS_QUERIES = [
+    "{city}", "{city} protest", "{city} traffic", "{city} business",
+    "{city} civic issues", "{city} crime",
+]
 _EVENT_QUERIES = ["events in {city} today"]
 
 
@@ -33,6 +36,15 @@ class CrawlSummary:
 def _dedupe_key(source_url: str, headline: str) -> str:
     raw = f"{canonical_url(source_url)}|{headline.strip().lower()}"
     return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _news_dedupe_key(source_url: str) -> str:
+    """News dedupe key is URL-only (unlike the event key, which includes
+    the headline). A single news article always maps to the same story, but
+    Claude rephrases the headline slightly on every re-extraction — keying
+    on url+headline let the same article re-insert as a "new" row on every
+    crawl cycle instead of upserting over the existing one."""
+    return hashlib.sha256(canonical_url(source_url).encode()).hexdigest()
 
 
 def _resolve_neighborhood_id(city_id: str, extracted_name: str | None) -> str | None:
@@ -116,7 +128,7 @@ def run_crawl_cycle(
                 if not text:
                     continue
                 fetched += 1
-                item = extract_news_item(text, neighborhoods, anthropic_client)
+                item = extract_news_item(text, neighborhoods, anthropic_client, city_name)
                 if not item:
                     continue
                 extracted += 1
@@ -132,7 +144,7 @@ def run_crawl_cycle(
                     "event_time": _validate_event_time(item.event_time),
                     "confidence": item.confidence,
                     "source_language": item.source_language,
-                    "dedupe_key": _dedupe_key(result.link, item.headline),
+                    "dedupe_key": _news_dedupe_key(result.link),
                 }
                 if supabase_client is not None:
                     _write_row(supabase_client, row)
@@ -161,7 +173,7 @@ def run_crawl_cycle(
                 if not text:
                     continue
                 fetched += 1
-                events = extract_events_list(text, neighborhoods, anthropic_client)
+                events = extract_events_list(text, neighborhoods, anthropic_client, city_name)
                 if events:
                     extracted += 1
 

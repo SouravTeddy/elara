@@ -3,7 +3,7 @@ from __future__ import annotations
 import requests
 import trafilatura
 
-_USER_AGENT = "Mozilla/5.0 (compatible; SthanBot/0.1; +https://sthan.app)"
+_USER_AGENT = "Mozilla/5.0 (compatible; ElaraBot/0.1; +https://elara.app)"
 
 
 def fetch_article_text(url: str, timeout: int = 10) -> str | None:

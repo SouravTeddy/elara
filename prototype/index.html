@@ -1,0 +1,453 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>Elara — prototype</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.4/dist/confetti.browser.min.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #f5ebe0;
+    --ink: #4a3222;
+    --ink-strong: #7a4a2a;
+    --ink-title: #5c3a20;
+    --ink-body: #8a6a4e;
+    --aged: #c9b8a3;
+    --fire: #dc2626;
+    --border: #4a3222;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); font-family: 'IBM Plex Sans', sans-serif; overflow: hidden; }
+  #map { position: absolute; inset: 0; }
+  /* tint removed per feedback — plain Positron now, closer to stock Google Maps */
+
+  #topbar {
+    position: absolute; top: 16px; left: 16px; right: 16px; z-index: 5;
+    display: flex; align-items: center; justify-content: space-between;
+    pointer-events: none;
+  }
+  .chip {
+    pointer-events: auto;
+    border: 1.5px solid var(--border); background: rgba(245,235,224,0.94);
+    padding: 7px 14px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    color: var(--ink-strong); box-shadow: 0 2px 10px rgba(90,60,30,0.15);
+  }
+
+  /* Marker anchor box: FIXED size always — MapLibre computes centering from
+     this element's box, so it must never be resized directly or the pin
+     drifts off its true coordinate as zoom changes. Only .pin-inner scales. */
+  /* Anchor box is generously sized and NEVER resized directly (that's the
+     zoom-drift bug from before) — badges sit inside it with fixed pixel
+     offsets so nothing clips regardless of MapLibre's internal wrapper. */
+  .pin-el { width: 64px; height: 64px; cursor: pointer; }
+  .pin-inner {
+    width: 100%; height: 100%; position: relative;
+    display: flex; align-items: center; justify-content: center;
+    transform-origin: center center;
+    color: var(--ink);
+  }
+  .pin-inner svg.icon-svg { display: block; width: 40px; height: 40px; filter: drop-shadow(0 1px 3px rgba(90,60,30,0.45)) drop-shadow(0 0 1px rgba(245,235,224,0.9)); }
+  .pin-el.aged .icon-svg { stroke: var(--aged) !important; }
+  .pin-el.loading .icon-svg { opacity: 0.32; }
+  .pin-el.loading { pointer-events: none; }
+
+  /* balloon-pop bounce on selection — overshoot then settle, not a flat jump */
+  @keyframes pinPop { 0% { transform: scale(1); } 45% { transform: scale(1.38); } 70% { transform: scale(1.05); } 100% { transform: scale(1.2); } }
+  .pin-el.selected .pin-inner { animation: pinPop 0.4s cubic-bezier(.32,1.6,.5,1) both; }
+
+  /* ambient idle breathing — only for revealed, non-loading, non-dot pins */
+  @keyframes breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.045); } }
+  .pin-el.active:not(.loading):not(.dotstate) .icon-svg { animation: breathe 3.2s ease-in-out infinite; }
+
+  /* read state — collapses to a small plain dot, no icon, no badges. Still
+     a full 64px tap target underneath, just visually minimal. Re-tappable. */
+  .dot-el { width: 10px; height: 10px; border-radius: 50%; background: var(--aged); box-shadow: 0 1px 2px rgba(90,60,30,0.3); }
+  .pin-el.dotstate.aged .dot-el { background: var(--aged); opacity: 0.7; }
+
+  .fire-mark { position: absolute; width: 22px; height: 22px; top: 2px; right: 2px; }
+  .fire-mark svg { width: 100%; height: 100%; overflow: visible; filter: drop-shadow(0 1px 2px rgba(0,0,0,0.35)); }
+  .fire-mark path { animation: flicker 1.1s ease-in-out infinite; transform-origin: 50% 90%; }
+  @keyframes flicker { 0%,100% { transform: scaleY(1) skewX(0deg); } 30% { transform: scaleY(1.08) skewX(-2deg); } 60% { transform: scaleY(0.95) skewX(2deg); } }
+
+  .eyebrow { position: absolute; width: 18px; height: 12px; top: 4px; right: -2px; }
+  .eyebrow svg { width: 100%; height: 100%; overflow: visible; }
+  .eyebrow path { stroke: var(--ink); stroke-width: 2.4; fill: none; stroke-linecap: round; transform-origin: center bottom; animation: raise 1.3s ease-in-out infinite; }
+  @keyframes raise { 0%,100% { transform: translateY(0) scaleY(0.7); opacity: 0.5; } 50% { transform: translateY(-2px) scaleY(1); opacity: 1; } }
+  @keyframes popin { 0% { transform: scale(0); opacity: 0; } 70% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); } }
+  .pin-inner.entering { animation: popin 0.35s cubic-bezier(.34,1.5,.6,1) both; }
+
+  /* bottom sheet */
+  #sheetBackdrop {
+    position: absolute; inset: 0; background: rgba(40,25,10,0.15);
+    opacity: 0; pointer-events: none; transition: opacity 0.25s ease; z-index: 8;
+  }
+  #sheetBackdrop.open { opacity: 1; pointer-events: auto; }
+  /* transform/opacity are owned entirely by GSAP (see script below) — no
+     CSS transitions here. Mixing CSS-transition classes with JS-driven
+     resets was the root cause of the dismiss animation bugs: removing a
+     class left a transition rule still attached for the "snap back"
+     cleanup step, so the sheet visibly slid back in after the burst. A
+     single owner for the animated properties avoids that class of bug. */
+  #sheet {
+    position: absolute; left: 50%; bottom: 18px; z-index: 9;
+    width: min(440px, calc(100% - 32px));
+    translate: -50% 0;
+    background: var(--bg); border: 1.5px solid var(--border);
+    border-radius: 20px;
+    padding: 14px 20px 22px;
+    box-shadow: 0 14px 34px rgba(60,35,10,0.22);
+    transform: translateY(120%);
+    cursor: pointer;
+  }
+  .sheet-handle { width: 34px; height: 4px; background: var(--aged); border-radius: 3px; margin: 0 auto 14px; }
+  .sheet-tag { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  .sheet-category {
+    display: inline-flex; align-items: center; border: 1.3px solid var(--border);
+    color: var(--ink-strong); background: rgba(160,82,45,0.08);
+    font-size: 10px; font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase;
+    padding: 4px 11px; border-radius: 999px;
+  }
+  .sheet-ts { font-size: 11.5px; font-weight: 500; color: var(--ink-body); }
+  .sheet-title { font-family: 'Fraunces', serif; font-weight: 500; font-optical-sizing: auto; color: var(--ink-title); font-size: 19px; line-height: 1.3; margin: 0 0 8px; }
+  .sheet-sub { font-size: 13.5px; color: var(--ink-body); line-height: 1.55; margin: 0 0 16px; min-height: calc(13.5px * 1.55 * 2); }
+  .sheet-src { display: inline-flex; align-items: center; gap: 6px; border: 1.5px solid var(--border); color: var(--ink); font-size: 12px; font-weight: 600; padding: 8px 14px; border-radius: 999px; text-decoration: none; }
+
+  #status { position: absolute; bottom: 14px; left: 16px; right: 16px; z-index: 5; font-size: 10.5px; color: var(--ink-body); text-align: center; pointer-events: none; }
+</style>
+</head>
+<body>
+
+<div id="map"></div>
+<div id="topbar">
+  <div class="chip" id="cityChip">Bangalore</div>
+  <div class="chip">flat · zoom capped 10–15</div>
+</div>
+<div id="status">loading…</div>
+
+<div id="sheetBackdrop"></div>
+<div id="sheet">
+  <div class="sheet-handle"></div>
+  <div class="sheet-tag"><span class="sheet-category" id="sheetTag">News</span><span class="sheet-ts" id="sheetTs">—</span></div>
+  <div class="sheet-title" id="sheetTitle">—</div>
+  <div class="sheet-sub" id="sheetSub">—</div>
+  <a class="sheet-src" id="sheetSrc" href="#" target="_blank" rel="noopener" onclick="event.stopPropagation()">↗ Source</a>
+</div>
+
+<script>
+const API = "http://127.0.0.1:8000";
+const ICON = {
+  news: '<path d="M11 10 Q10 24 11 38 Q24 36 37 38 Q38 24 37 10 Q24 12 11 10 Z"/><path d="M30 10 L37 10 L37 17 Z"/><path d="M15 18 L31 17"/><path d="M15 23 L31 22"/>',
+  event: '<path d="M8 18 Q7 14 11 13 Q22 9 37 13 Q41 14 40 18 Q37 20 38 24 Q39 28 40 30 Q41 34 37 35 Q22 39 11 35 Q7 34 8 30 Q9 27 8 24 Q7 21 8 18 Z"/><path d="M24 12 L24 36" stroke-dasharray="2 4"/>',
+  business: '<path d="M17 17 L17 13 Q17 10 20 10 L28 10 Q31 10 31 13 L31 17"/><path d="M9 19 Q9 16 12 16 L36 16 Q39 16 39 19 L39 35 Q39 38 36 38 L12 38 Q9 38 9 35 Z"/><path d="M9 25 L20 25 L20 22 L28 22 L28 25 L39 25"/>',
+  civic: '<path d="M24 8 L32 33 Q32 35 30 35 L18 35 Q16 35 16 33 Z"/><path d="M13 39 Q13 36 16 36 L32 36 Q35 36 35 39 L35 40 L13 40 Z"/><path d="M20 20 L28 20"/><path d="M18.5 27 L29.5 27"/>',
+  crime: '<path d="M20 9 Q29 9 29 19 Q29 29 20 29 Q11 29 11 19 Q11 9 20 9 Z"/><path d="M27.5 27 L39 39"/>'
+};
+
+function iconSvg(kind, strokeWidth) {
+  return `<svg class="icon-svg" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round">${ICON[kind]}</svg>`;
+}
+// hollow hand-drawn flame — same line-art language as the other icons, just red
+function fireSvg() {
+  return `<svg viewBox="0 0 24 24" fill="none" stroke="var(--fire)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3 C9 7 7 9 7 13 C7 17 9.2 20 12 20 C14.8 20 17 17.3 17 14 C17 12 16 10.5 15 9.5 C15.3 11.5 14.3 12.5 13.3 12 C12.7 11.7 12.6 11 13 10 C13.6 8.5 13 5.5 12 3 Z"/>
+  </svg>`;
+}
+function eyebrowSvg() {
+  return `<svg viewBox="0 0 14 8"><path d="M2 6 Q7 1 12 6"/></svg>`;
+}
+
+function sizeForZoom(z, minZ, maxZ) {
+  const t = Math.max(0, Math.min(1, (z - minZ) / (maxZ - minZ)));
+  return 16 + t * (40 - 16);
+}
+function strokeForSize(px) {
+  return 3.5 - (px - 16) / (40 - 16) * 1.0;
+}
+function timeAgo(iso) {
+  const diffMin = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
+  if (diffMin < 1) return "just now";
+  if (diffMin < 60) return diffMin + " min ago";
+  const h = Math.round(diffMin / 60);
+  return h + "h ago";
+}
+
+const FRESH_WINDOW_MS = 30 * 60 * 1000;   // one crawl cycle
+const AGED_WINDOW_MS = 24 * 60 * 60 * 1000; // older than a day reads as "aged"
+const READ_KEY = 'elara_read_pins';
+function todayStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
+}
+// Read-state dots persist for the calendar day they were read on, then
+// reset at midnight — a dot from yesterday shouldn't still be sitting there.
+function getReadSet() {
+  try {
+    const stored = JSON.parse(localStorage.getItem(READ_KEY) || 'null');
+    if (!stored || stored.day !== todayStr()) return new Set();
+    return new Set(stored.ids);
+  } catch { return new Set(); }
+}
+function markRead(id) {
+  const s = getReadSet(); s.add(id);
+  localStorage.setItem(READ_KEY, JSON.stringify({ day: todayStr(), ids: [...s] }));
+}
+const readSet = getReadSet();
+
+const MIN_Z = 10, MAX_Z = 15;
+const ICON_BASE = 40; // the px size icons are drawn at before zoom-scaling
+
+const map = new maplibregl.Map({
+  container: 'map',
+  style: 'https://basemaps.cartocdn.com/gl/positron-gl-style/style.json',
+  center: [77.5946, 12.9716],
+  zoom: 12,
+  minZoom: MIN_Z,
+  maxZoom: MAX_Z,
+  maxPitch: 0,
+  dragRotate: false,
+  pitchWithRotate: false,
+  touchPitch: false,
+});
+map.touchZoomRotate.disableRotation();
+map.keyboard.disableRotation();
+
+let neighborhoods = [];
+let markers = [];
+let selectedPin = null;
+let dwellTimer = null;
+let pullBackTimer = null;
+
+// Bangalore's real urban extent, used only for citywide (neighborhood=null)
+// items — these must NOT jitter tightly around one center point, or every
+// unmatched item (58% of real data) piles into a single tiny cluster.
+const CITY_BOUNDS = { latMin: 12.86, latMax: 13.08, lonMin: 77.50, lonMax: 77.72 };
+
+function jitteredLatLng(nb) {
+  if (nb.citywide) {
+    return [
+      CITY_BOUNDS.lonMin + Math.random() * (CITY_BOUNDS.lonMax - CITY_BOUNDS.lonMin),
+      CITY_BOUNDS.latMin + Math.random() * (CITY_BOUNDS.latMax - CITY_BOUNDS.latMin),
+    ];
+  }
+  const spread = 0.006; // tight jitter — a real neighborhood match, stay local to it
+  return [nb.lon + (Math.random() - 0.5) * spread, nb.lat + (Math.random() - 0.5) * spread];
+}
+
+function classify(item) {
+  const age = Date.now() - new Date(item.fetched_at).getTime();
+  return { fresh: age < FRESH_WINDOW_MS, aged: age > AGED_WINDOW_MS };
+}
+
+function buildPin(item, revealedNow) {
+  const id = item.id;
+  const outer = document.createElement('div');
+  outer.className = 'pin-el' + (revealedNow ? ' active' : ' loading');
+  const kind = ICON[item.category] ? item.category : 'news';
+
+  const inner = document.createElement('div');
+  inner.className = 'pin-inner';
+  outer.appendChild(inner);
+
+  const { fresh, aged } = classify(item);
+  if (aged) outer.classList.add('aged');
+
+  function paintActive() {
+    outer.classList.remove('loading', 'dotstate');
+    outer.classList.add('active');
+    const showFire = fresh && !readSet.has(id);
+    inner.innerHTML = iconSvg(kind, strokeForSize(ICON_BASE)) + (showFire ? `<div class="fire-mark">${fireSvg()}</div>` : '');
+  }
+  function paintLoading() {
+    inner.innerHTML = iconSvg(kind, strokeForSize(ICON_BASE)) + `<div class="eyebrow">${eyebrowSvg()}</div>`;
+  }
+  // Read pins collapse to a small dot — minimal footprint, still fully
+  // tappable to reopen the sheet and re-read (timestamp recalculates live).
+  function paintDot() {
+    outer.classList.remove('loading', 'active');
+    outer.classList.add('dotstate');
+    inner.innerHTML = `<div class="dot-el"></div>`;
+  }
+
+  if (readSet.has(id)) paintDot();
+  else revealedNow ? paintActive() : paintLoading();
+
+  function applyScale() {
+    const px = sizeForZoom(map.getZoom(), MIN_Z, MAX_Z);
+    inner.style.transform = `scale(${px / ICON_BASE})`;
+  }
+  applyScale();
+
+  outer.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (outer.classList.contains('loading')) return;
+    openSheet(item, outer);
+  });
+
+  // Position is computed once and cached on the item the first time it's
+  // built — needed so the reveal queue can pick items by where they'll
+  // actually land (see scheduleReveal) before the pin exists yet.
+  if (!item._pos) {
+    const nb = neighborhoods.find(n => n.id === item.neighborhood);
+    item._pos = jitteredLatLng(nb || { citywide: true });
+  }
+  const marker = new maplibregl.Marker({ element: outer, anchor: 'center' }).setLngLat(item._pos).addTo(map);
+
+  return { marker, outer, inner, item, revealed: revealedNow, applyScale, paintActive, paintDot };
+}
+
+function resolveToActive(pin) {
+  pin.inner.classList.add('entering');
+  pin.paintActive();
+  pin.revealed = true;
+  setTimeout(() => pin.inner.classList.remove('entering'), 400);
+}
+
+const sheetEl = document.getElementById('sheet');
+const backdropEl = document.getElementById('sheetBackdrop');
+
+function openSheet(item, pinOuterEl) {
+  if (selectedPin) selectedPin.outer.classList.remove('selected');
+  selectedPin = markers.find(m => m.outer === pinOuterEl);
+  if (selectedPin) pinOuterEl.classList.add('selected');
+
+  const CATEGORY_LABEL = { news: 'News', event: 'Event', business: 'Business', civic: 'Civic', crime: 'Crime', protest: 'News', traffic: 'News' };
+  document.getElementById('sheetTag').textContent = (CATEGORY_LABEL[item.category] || 'News') + (item.neighborhood ? ' · ' + item.neighborhood.replace(/_/g, ' ') : '');
+  document.getElementById('sheetTs').textContent = timeAgo(item.fetched_at);
+  document.getElementById('sheetTitle').textContent = item.headline;
+  document.getElementById('sheetSub').textContent = item.subtitle;
+  document.getElementById('sheetSrc').href = item.source_url;
+
+  backdropEl.classList.add('open');
+  gsap.killTweensOf(sheetEl);
+  gsap.fromTo(sheetEl, { y: '120%', opacity: 1 }, { y: '0%', duration: 0.5, ease: 'back.out(1.6)' });
+
+  markRead(item.id);
+  if (selectedPin) selectedPin.paintDot();
+}
+
+// Balloon-pop dismiss: GSAP owns the sheet's transform/opacity end to end
+// (see the CSS comment on #sheet for why — mixing that with CSS-transition
+// classes was the actual bug). The card fades out almost instantly while a
+// canvas-confetti burst launches from the card's own on-screen position, in
+// the app's own ink palette, so it reads as "the card became the burst"
+// rather than two effects running on separate clocks.
+const BURST_COLORS = ['#4a3222', '#7a4a2a', '#c9b8a3']; // --ink, --ink-strong, --aged
+
+function fireBurst() {
+  const rect = sheetEl.getBoundingClientRect();
+  confetti({
+    particleCount: 34,
+    spread: 65,
+    startVelocity: 26,
+    gravity: 1.15,
+    ticks: 55,       // short lifetime — settles in well under a second
+    scalar: 0.7,      // small, minimal pieces
+    colors: BURST_COLORS,
+    origin: {
+      x: (rect.left + rect.width / 2) / window.innerWidth,
+      y: (rect.top + rect.height * 0.25) / window.innerHeight,
+    },
+    disableForReducedMotion: true,
+  });
+}
+
+function closeSheet(withPop) {
+  if (selectedPin) { selectedPin.outer.classList.remove('selected'); selectedPin = null; }
+  gsap.killTweensOf(sheetEl);
+  if (withPop) {
+    fireBurst();
+    backdropEl.classList.remove('open');
+    gsap.timeline()
+      .to(sheetEl, { opacity: 0, duration: 0.12, ease: 'power1.out' })
+      .set(sheetEl, { y: '120%', opacity: 1 }, '+=0.7'); // instant reset once the burst has settled
+  } else {
+    backdropEl.classList.remove('open');
+    gsap.to(sheetEl, { y: '120%', duration: 0.35, ease: 'power2.in' });
+  }
+}
+sheetEl.addEventListener('click', () => closeSheet(true));
+backdropEl.addEventListener('click', () => closeSheet(false));
+
+async function load() {
+  const [nbRes, feedRes] = await Promise.all([
+    fetch(`${API}/city/bangalore/neighborhoods`).then(r => r.json()),
+    fetch(`${API}/city-feed?city=bangalore`).then(r => r.json()),
+  ]);
+  neighborhoods = nbRes;
+  const allEvents = feedRes.sort(() => Math.random() - 0.5);
+  // Precompute every item's target position up front so the reveal queue
+  // can prioritize by current viewport before the pin DOM exists.
+  allEvents.forEach(item => {
+    const nb = neighborhoods.find(n => n.id === item.neighborhood);
+    item._pos = jitteredLatLng(nb || { citywide: true });
+  });
+  document.getElementById('status').textContent = `${allEvents.length} real items cached · showing a few at a time`;
+
+  const initialCount = Math.min(7, allEvents.length);
+  const queue = allEvents.slice(initialCount);
+  markers = allEvents.slice(0, initialCount).map(item => buildPin(item, true));
+  scheduleReveal(queue);
+}
+
+function scheduleReveal(queue) {
+  // Pull whichever queued item will land inside the current viewport, so
+  // panning to an area actually surfaces new pins there instead of
+  // revealing something on the far side of the city. Falls back to the
+  // front of the queue when nothing queued lands in view right now.
+  function nextForViewport() {
+    const bounds = map.getBounds();
+    const idx = queue.findIndex(it => bounds.contains(it._pos));
+    if (idx !== -1) return queue.splice(idx, 1)[0];
+    return queue.shift();
+  }
+  function revealBatch() {
+    if (queue.length === 0) return;
+    const burst = 1 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < burst && queue.length > 0; i++) {
+      const item = nextForViewport();
+      const pin = buildPin(item, false);
+      markers.push(pin);
+      setTimeout(() => resolveToActive(pin), 550 + Math.random() * 250); // deliberate ~0.5-0.8s loading beat
+    }
+  }
+  function armDwell() {
+    clearTimeout(dwellTimer);
+    dwellTimer = setTimeout(() => { revealBatch(); armDwell(); }, 900 + Math.random() * 700);
+  }
+  map.on('movestart', () => clearTimeout(dwellTimer));
+  map.on('moveend', armDwell);
+  armDwell();
+
+  map.getContainer().addEventListener('click', (e) => {
+    if (e.target.closest('.pin-el')) setTimeout(revealBatch, 80 + Math.random() * 140); // near-instant after interaction
+  }, true);
+}
+
+function armPullBack() {
+  clearTimeout(pullBackTimer);
+  pullBackTimer = setTimeout(() => {
+    const bounds = map.getBounds();
+    const visible = markers.filter(p => bounds.contains(p.marker.getLngLat()));
+    if (visible.length === 0 && markers.length > 0) {
+      const revealedPins = markers.filter(p => p.revealed);
+      const pool = revealedPins.length ? revealedPins : markers;
+      const avgLng = pool.reduce((s, p) => s + p.marker.getLngLat().lng, 0) / pool.length;
+      const avgLat = pool.reduce((s, p) => s + p.marker.getLngLat().lat, 0) / pool.length;
+      map.flyTo({ center: [avgLng, avgLat], zoom: Math.max(map.getZoom(), 12), duration: 1400, essential: true });
+    }
+  }, 3500);
+}
+map.on('moveend', armPullBack);
+map.on('movestart', () => clearTimeout(pullBackTimer));
+
+map.on('zoom', () => { markers.forEach(pin => pin.applyScale()); });
+
+map.on('load', load);
+</script>
+</body>
+</html>
