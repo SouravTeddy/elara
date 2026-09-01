@@ -284,6 +284,17 @@
     transition: transform 0.32s cubic-bezier(.32,.9,.4,1);
     pointer-events: none;
     overflow-y: auto;
+    /* Same hazy treatment as the city chip/points badge while the menu is
+       open (dimmed, blurred) — but as a backdrop-filter on the drawer's
+       own region, not on the text itself: fully transparent was leaving
+       the drawer's own text sitting directly on whatever the busy map
+       happened to show underneath, unreadable at some pan positions.
+       Blurring + tinting just the map behind the drawer keeps the "no
+       card, no material" spirit (still see the map moving through it)
+       while making the text reliably legible. */
+    background: rgba(245, 235, 224, 0.55);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
   }
   #drawer * { pointer-events: auto; }
   #drawer.open { transform: translateX(0); }
