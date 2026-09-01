@@ -53,9 +53,14 @@
     background: #fffdf8; border: 1.5px solid var(--pin-ink);
     padding: 6px 14px; font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 15px;
     color: #1c1c1c; box-shadow: 0 2px 10px rgba(90,60,30,0.15);
+    transition: opacity 0.3s ease, filter 0.3s ease;
   }
   .chip .chip-pin { width: 13px; height: 13px; flex: none; color: var(--pin-ink); }
   .chip .chip-pin svg { width: 100%; height: 100%; }
+  /* Hazy while the menu is open — a quiet visual cue that these two
+     top-bar badges aren't the focus right now, without hiding them
+     entirely (still readable, just backgrounded). */
+  .chip.hazy, .points-badge.hazy { opacity: 0.4; filter: blur(1.5px); pointer-events: none; }
 
   /* Points badge — a small "dispatch stamp," same card language as the
      sheet's own rotated SOURCE stamp (cream, ink border, -2deg tilt),
@@ -70,7 +75,8 @@
     display: flex; align-items: baseline; gap: 5px;
     background: #fffdf8; border: 1.5px solid var(--pin-ink); padding: 7px 13px;
     transform: rotate(-2deg); font-family: 'IBM Plex Mono', monospace;
-    transition: box-shadow 0.5s ease; box-shadow: 0 0 0 0 rgba(43,43,43,0);
+    transition: box-shadow 0.5s ease, opacity 0.3s ease, filter 0.3s ease;
+    box-shadow: 0 0 0 0 rgba(43,43,43,0);
   }
   .points-badge .pts-lbl { font-size: 9.5px; letter-spacing: 0.08em; color: #8a8578; text-transform: uppercase; }
   .points-badge .pts-count { font-family: 'Fredoka', sans-serif; font-size: 16px; font-weight: 700; color: #1c1c1c; font-variant-numeric: tabular-nums; }
@@ -429,8 +435,14 @@
     position: absolute; width: 36px; height: 36px;
     left: 50%; top: 50%; transform: translate(-50%, calc(-50% - 2px));
   }
-  .sheet-title { font-family: 'Playfair Display', serif; font-weight: 700; color: #1c1c1c; font-size: 20px; line-height: 1.22; margin: 0 0 8px; }
-  .sheet-sub { font-family: 'Playfair Display', serif; font-size: 13.5px; color: #433e36; line-height: 1.55; margin: 0 0 16px; min-height: calc(13.5px * 1.55 * 2); }
+  /* Both headline and body were Playfair Display — a decorative display
+     serif that reads fine as a big masthead wordmark but strains the eyes
+     as actual reading text on a phone screen, headline included. Plain
+     IBM Plex Sans throughout the sheet now: bold/larger for the headline,
+     regular/roomier line-height for the body. Reading comfort wins over
+     matching the wordmark's font here. */
+  .sheet-title { font-family: 'IBM Plex Sans', sans-serif; font-weight: 600; color: #1c1c1c; font-size: 19px; line-height: 1.3; margin: 0 0 8px; }
+  .sheet-sub { font-family: 'IBM Plex Sans', sans-serif; font-weight: 400; font-size: 15px; color: #3a352c; line-height: 1.6; margin: 0 0 16px; min-height: calc(15px * 1.6 * 2); }
   .sheet-src {
     display: inline-block; font-family: 'IBM Plex Mono', monospace; font-size: 11px; font-weight: 500;
     letter-spacing: 0.06em; text-transform: uppercase; color: #1c1c1c;
@@ -1080,6 +1092,7 @@ const WORDMARK_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="463.766 2
 const drawerEl = document.getElementById('drawer');
 const drawerWordmarkEl = document.getElementById('drawerWordmark');
 const hamBtnEl = document.getElementById('hamBtn');
+const cityChipEl = document.getElementById('cityChip');
 
 function playWordmark() {
   const uniqueSvg = WORDMARK_SVG.replace('<svg ', '<!--' + Date.now() + '--><svg ');
@@ -1154,6 +1167,8 @@ function setMenuOpen(open) {
   menuOpen = open;
   drawerEl.classList.toggle('open', open);
   hamBtnEl.classList.toggle('open', open);
+  cityChipEl.classList.toggle('hazy', open);
+  pointsBadgeEl.classList.toggle('hazy', open);
   if (open) playWordmark();
   gsap.killTweensOf(hamFrame);
   gsap.to(hamFrame, {
@@ -1163,6 +1178,18 @@ function setMenuOpen(open) {
   });
 }
 hamBtnEl.addEventListener('click', () => setMenuOpen(!menuOpen));
+
+// Tap anywhere else — the map, empty space inside the drawer (the wordmark,
+// section label, rule lines, plain city-name text all sit inside #drawer
+// with pointer-events:auto but have no handler of their own, per the
+// "no card background, only individual elements are tappable" design) —
+// and the whole menu closes. City badges manage their own tap state and
+// stopPropagation() on click, so they never reach this listener.
+document.addEventListener('click', (e) => {
+  if (!menuOpen) return;
+  if (e.target.closest('#hamBtn')) return;
+  setMenuOpen(false);
+});
 
 // rAF-driven tweens (this one included) don't tick while the tab is
 // backgrounded — leaving the icon visually stuck mid-morph if that happens
