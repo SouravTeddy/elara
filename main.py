@@ -29,19 +29,18 @@ app.add_middleware(
 )
 _scheduler = BackgroundScheduler()
 
-# Bangalore is the flagship city with real usage — crawled hourly (was
-# every 30 min; halved since local news doesn't need sub-hourly freshness
-# and it halves the ongoing Serper/Anthropic spend on the one city that
-# actually gets hit repeatedly).
+# Bangalore is the flagship city with real usage — crawled every 4 hours
+# (was hourly; standardized down alongside the other 6 cities to keep
+# ongoing Serper/Anthropic spend predictable pre-launch). Bump this back up
+# once there's enough traffic to justify fresher pins.
 _MONITORED_CITIES = [("bangalore", "Bangalore")]
 
-# The 6 newly-seeded cities have no real usage yet — crawled once a day
-# rather than every 30 min, which would otherwise be a 7x jump in ongoing
-# API spend for cities nobody's visiting. Revisit this cadence once there's
-# actual traction in them. APScheduler's interval trigger fires each job's
-# first run immediately on registration (not after waiting a full interval),
-# so these still get baseline content from the moment the server starts,
-# not a 24h-empty window.
+# The 6 newly-seeded cities have no real usage yet — crawled twice a day,
+# standardized with Bangalore's cadence above rather than the old
+# once-a-day/hourly split. Revisit once there's actual traction in them.
+# APScheduler's interval trigger fires each job's first run immediately on
+# registration (not after waiting a full interval), so these still get
+# baseline content from the moment the server starts, not an empty window.
 _DAILY_MONITORED_CITIES = [
     ("mumbai", "Mumbai"), ("delhi", "Delhi"), ("chennai", "Chennai"),
     ("hyderabad", "Hyderabad"), ("pune", "Pune"), ("kolkata", "Kolkata"),
@@ -50,6 +49,13 @@ _DAILY_MONITORED_CITIES = [
 
 @app.on_event("startup")
 def start_crawl_scheduler() -> None:
+    # Kill switch for local testing — set CRAWLER_ENABLED=false in .env to
+    # skip scheduling entirely (no immediate first-run crawl on startup),
+    # and work against whatever's already cached in Supabase instead.
+    if os.environ.get("CRAWLER_ENABLED", "true").lower() == "false":
+        logger.info("CRAWLER_ENABLED=false — crawl scheduler not started")
+        return
+
     serper_api_key = os.environ.get("SERPER_API_KEY", "")
     anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not serper_api_key or not anthropic_api_key:
@@ -70,7 +76,7 @@ def start_crawl_scheduler() -> None:
         supabase_client=supabase_client,
         anthropic_client=anthropic_client,
         serper_api_key=serper_api_key,
-        interval_minutes=60,
+        interval_minutes=4 * 60,
     )
     register_crawl_jobs(
         _scheduler,
@@ -78,7 +84,7 @@ def start_crawl_scheduler() -> None:
         supabase_client=supabase_client,
         anthropic_client=anthropic_client,
         serper_api_key=serper_api_key,
-        interval_minutes=24 * 60,
+        interval_minutes=12 * 60,
     )
     if not _scheduler.running:
         _scheduler.start()

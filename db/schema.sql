@@ -14,11 +14,22 @@ create table if not exists city_events (
   fetched_at timestamptz not null default now(),
   confidence text not null,
   source_language text not null default 'English',
-  dedupe_key text not null unique
+  dedupe_key text not null unique,
+  -- Map topic-filter tags (art/food/money/tech/sports/festivals/politics),
+  -- independent of `category` above. Zero or more per item — an item shows
+  -- on the map for any topic a user has selected. Populated by the
+  -- extraction prompt in crawler/extract_events.py and crawler/extract_news.py.
+  topics text[] not null default '{}'
 );
+
+-- Table may already exist in production without `topics` — this backfills
+-- the column on an existing table since `create table if not exists` above
+-- is a no-op there.
+alter table city_events add column if not exists topics text[] not null default '{}';
 
 create index if not exists idx_city_events_city on city_events (city);
 create index if not exists idx_city_events_fetched_at on city_events (fetched_at);
+create index if not exists idx_city_events_topics on city_events using gin (topics);
 
 -- ---------------------------------------------------------------------
 -- Usage tracking. The app is no-login, so there's no auth.users row to

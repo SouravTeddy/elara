@@ -2,6 +2,10 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
+# Map topic-filter tags — independent of `category`. Keep this list in sync
+# with the filter pills in prototype/index.html (data-topic attributes).
+TOPICS = ["art", "food", "money", "tech", "sports", "festivals", "politics"]
+
 
 @dataclass
 class ExtractedEvent:
@@ -9,6 +13,7 @@ class ExtractedEvent:
     subtitle: str
     neighborhood: str | None
     confidence: str
+    topics: list[str]
 
 
 def _build_prompt(page_text: str, neighborhoods: list[str], city_name: str) -> str:
@@ -20,8 +25,12 @@ Known neighborhoods (pick one per event if mentioned, or null if unclear):
 Page text:
 {page_text[:8000]}
 
+For each event, also tag it with zero or more of these topics, based only on
+what the event is actually about — an event can have several tags, or none
+if nothing fits: {", ".join(TOPICS)}.
+
 Return ONLY a valid JSON array, each item shaped like:
-{{"headline": "<event name, max 12 words>", "subtitle": "<a fuller 2-sentence summary covering what it is, who's involved, and when/where, 30-45 words>", "neighborhood": "<one of the known neighborhoods, or null>", "confidence": "high|low"}}
+{{"headline": "<event name, max 12 words>", "subtitle": "<a fuller 2-sentence summary covering what it is, who's involved, and when/where, 30-45 words>", "neighborhood": "<one of the known neighborhoods, or null>", "confidence": "high|low", "topics": ["<zero or more of: {", ".join(TOPICS)}>"]}}
 
 List up to 5 distinct events actually named on the page AND actually taking
 place in {city_name} — skip any event listed for a different city. If the
@@ -54,6 +63,7 @@ def extract_events_list(
                 subtitle=item["subtitle"],
                 neighborhood=item.get("neighborhood"),
                 confidence=item["confidence"],
+                topics=[t for t in item.get("topics", []) if t in TOPICS],
             )
             for item in data
         ]

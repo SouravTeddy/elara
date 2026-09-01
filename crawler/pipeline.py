@@ -158,6 +158,7 @@ def run_crawl_cycle(
                     "confidence": item.confidence,
                     "source_language": item.source_language,
                     "dedupe_key": _news_dedupe_key(result.link),
+                    "topics": item.topics,
                 }
                 if supabase_client is not None:
                     _write_row(supabase_client, row)
@@ -205,6 +206,7 @@ def run_crawl_cycle(
                         "confidence": event.confidence,
                         "source_language": "English",
                         "dedupe_key": _dedupe_key(result.link, event.headline),
+                        "topics": event.topics,
                     }
                     if supabase_client is not None:
                         _write_row(supabase_client, row)

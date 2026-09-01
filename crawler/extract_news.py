@@ -2,6 +2,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
+from crawler.extract_events import TOPICS
+
 
 @dataclass
 class ExtractedNewsItem:
@@ -12,6 +14,7 @@ class ExtractedNewsItem:
     confidence: str
     source_language: str
     event_time: str | None
+    topics: list[str]
 
 
 def _build_prompt(article_text: str, neighborhoods: list[str], city_name: str) -> str:
@@ -47,8 +50,12 @@ a story touches more than one theme:
 - "news": anything else — general/political/civic-policy stories that don't
   fit the categories above
 
+Separately from category, also tag the story with zero or more of these
+topics, based only on what it's actually about — a story can have several
+tags, or none if nothing fits: {", ".join(TOPICS)}.
+
 Return ONLY valid JSON with this exact shape:
-{{"category": "news|protest|traffic|business|civic|crime", "neighborhood": "<one of the known neighborhoods, or null>", "headline": "<short, clean English title, max 12 words>", "subtitle": "<a fuller 2-sentence English summary covering what happened and why it matters, 30-45 words>", "confidence": "high|low", "source_language": "<detected language of the original article>", "event_time": "<ISO time if a specific future event time is mentioned, else null>"}}"""
+{{"category": "news|protest|traffic|business|civic|crime", "neighborhood": "<one of the known neighborhoods, or null>", "headline": "<short, clean English title, max 12 words>", "subtitle": "<a fuller 2-sentence English summary covering what happened and why it matters, 30-45 words>", "confidence": "high|low", "source_language": "<detected language of the original article>", "event_time": "<ISO time if a specific future event time is mentioned, else null>", "topics": ["<zero or more of: {", ".join(TOPICS)}>"]}}"""
 
 
 def _strip_code_fences(text: str) -> str:
@@ -81,6 +88,7 @@ def extract_news_item(
             confidence=data["confidence"],
             source_language=data.get("source_language", "English"),
             event_time=data.get("event_time"),
+            topics=[t for t in data.get("topics", []) if t in TOPICS],
         )
     except Exception:
         return None
