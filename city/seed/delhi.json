@@ -1,0 +1,22 @@
+{
+  "id": "delhi",
+  "name": "Delhi",
+  "neighborhoods": [
+    {"id": "connaught_place", "name": "Connaught Place", "lat": 28.6315, "lon": 77.2167},
+    {"id": "hauz_khas", "name": "Hauz Khas", "lat": 28.5494, "lon": 77.2001},
+    {"id": "saket", "name": "Saket", "lat": 28.5245, "lon": 77.2066},
+    {"id": "dwarka", "name": "Dwarka", "lat": 28.5921, "lon": 77.0460},
+    {"id": "karol_bagh", "name": "Karol Bagh", "lat": 28.6519, "lon": 77.1909},
+    {"id": "rohini", "name": "Rohini", "lat": 28.7495, "lon": 77.0565},
+    {"id": "vasant_kunj", "name": "Vasant Kunj", "lat": 28.5200, "lon": 77.1591},
+    {"id": "chanakyapuri", "name": "Chanakyapuri", "lat": 28.5933, "lon": 77.1885},
+    {"id": "lajpat_nagar", "name": "Lajpat Nagar", "lat": 28.5677, "lon": 77.2431},
+    {"id": "greater_kailash", "name": "Greater Kailash", "lat": 28.5494, "lon": 77.2425},
+    {"id": "rajouri_garden", "name": "Rajouri Garden", "lat": 28.6467, "lon": 77.1200},
+    {"id": "janakpuri", "name": "Janakpuri", "lat": 28.6219, "lon": 77.0878},
+    {"id": "mayur_vihar", "name": "Mayur Vihar", "lat": 28.6096, "lon": 77.2955},
+    {"id": "pitampura", "name": "Pitampura", "lat": 28.7010, "lon": 77.1310},
+    {"id": "chandni_chowk", "name": "Chandni Chowk", "lat": 28.6506, "lon": 77.2303},
+    {"id": "south_extension", "name": "South Extension", "lat": 28.5730, "lon": 77.2264}
+  ]
+}

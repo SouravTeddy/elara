@@ -3,6 +3,7 @@ import hashlib
 import logging
 from datetime import datetime
 from dataclasses import dataclass
+from urllib.parse import urlparse
 
 from crawler.search import search_news, search_web
 from crawler.fetch import fetch_article_text
@@ -18,6 +19,18 @@ _NEWS_QUERIES = [
     "{city} civic issues", "{city} crime",
 ]
 _EVENT_QUERIES = ["events in {city} today"]
+
+# Ticketing/aggregator sites whose search-result page is a generic city-wide
+# browse page (e.g. district.in's "<city>-activity-tickets" listing), not an
+# article about one specific event. extract_events_list happily pulls several
+# distinct events out of that one page's text, but every row then points its
+# "Source" link at the same generic browse URL instead of anything about the
+# actual headline — skip these domains entirely rather than crawl them.
+_GENERIC_LISTING_DOMAINS = {"district.in", "www.district.in"}
+
+
+def _is_generic_listing(url: str) -> bool:
+    return urlparse(url).netloc.lower() in _GENERIC_LISTING_DOMAINS
 
 
 @dataclass
@@ -164,6 +177,8 @@ def run_crawl_cycle(
         searched += len(results)
         for result in results:
             try:
+                if _is_generic_listing(result.link):
+                    continue
                 if is_duplicate(result.title, result.link, seen_urls, seen_titles):
                     continue
                 seen_urls.add(canonical_url(result.link))

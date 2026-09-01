@@ -1,12 +1,14 @@
 from __future__ import annotations
 import logging
 import os
+from datetime import datetime, timedelta, timezone
 
 import anthropic
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
 
 from city.gazetteer import load_neighborhoods
 from crawler.scheduler import register_crawl_jobs
@@ -22,12 +24,28 @@ app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET"],
+    allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
 _scheduler = BackgroundScheduler()
 
+# Bangalore is the flagship city with real usage — crawled hourly (was
+# every 30 min; halved since local news doesn't need sub-hourly freshness
+# and it halves the ongoing Serper/Anthropic spend on the one city that
+# actually gets hit repeatedly).
 _MONITORED_CITIES = [("bangalore", "Bangalore")]
+
+# The 6 newly-seeded cities have no real usage yet — crawled once a day
+# rather than every 30 min, which would otherwise be a 7x jump in ongoing
+# API spend for cities nobody's visiting. Revisit this cadence once there's
+# actual traction in them. APScheduler's interval trigger fires each job's
+# first run immediately on registration (not after waiting a full interval),
+# so these still get baseline content from the moment the server starts,
+# not a 24h-empty window.
+_DAILY_MONITORED_CITIES = [
+    ("mumbai", "Mumbai"), ("delhi", "Delhi"), ("chennai", "Chennai"),
+    ("hyderabad", "Hyderabad"), ("pune", "Pune"), ("kolkata", "Kolkata"),
+]
 
 
 @app.on_event("startup")
@@ -45,12 +63,22 @@ def start_crawl_scheduler() -> None:
             "discarded instead of persisted."
         )
 
+    anthropic_client = anthropic.Anthropic(api_key=anthropic_api_key)
     register_crawl_jobs(
         _scheduler,
         cities=_MONITORED_CITIES,
         supabase_client=supabase_client,
-        anthropic_client=anthropic.Anthropic(api_key=anthropic_api_key),
+        anthropic_client=anthropic_client,
         serper_api_key=serper_api_key,
+        interval_minutes=60,
+    )
+    register_crawl_jobs(
+        _scheduler,
+        cities=_DAILY_MONITORED_CITIES,
+        supabase_client=supabase_client,
+        anthropic_client=anthropic_client,
+        serper_api_key=serper_api_key,
+        interval_minutes=24 * 60,
     )
     if not _scheduler.running:
         _scheduler.start()
@@ -84,3 +112,136 @@ def city_neighborhoods(city_id: str) -> list[dict]:
     except ValueError:
         return []
     return [{"id": n.id, "name": n.name, "lat": n.lat, "lon": n.lon} for n in neighborhoods]
+
+
+# Same ladder as COST_LADDER in prototype/index.html (search that file for
+# this exact comment if you change either one — they must stay in sync).
+# The frontend's copy only drives what the UI *shows* (labels, ready-glow);
+# this copy is what actually gets charged, since the frontend can no longer
+# be trusted to report its own points/unlocked_count.
+COST_LADDER = [20, 200, 1000, 4000, 10000, 20000]
+
+# Generous but bounded — a real person reading pins can't realistically
+# exceed this; a script hammering /track can't get unlimited points by
+# spamming point_earned events past this rate, since points earned beyond
+# it are simply rejected rather than recorded.
+MAX_POINT_EVENTS_PER_MINUTE = 20
+
+_KNOWN_EVENT_TYPES = {
+    "session_start", "point_earned", "city_unlock", "feedback_click", "about_us_click",
+}
+
+
+def _unlock_cost(unlocked_count: int) -> int:
+    return COST_LADDER[min(unlocked_count, len(COST_LADDER) - 1)]
+
+
+def _get_user_row(supabase, device_id: str) -> dict:
+    existing = supabase.table("app_users").select("*").eq("device_id", device_id).execute()
+    if existing.data:
+        return existing.data[0]
+    return {"device_id": device_id, "points": 0, "unlocked_count": 0}
+
+
+class MigrateRequest(BaseModel):
+    device_id: str
+    points: int
+    unlocked_count: int
+
+
+@app.post("/migrate")
+def migrate_local_state(req: MigrateRequest) -> dict:
+    """One-time import of a device's pre-existing localStorage points into
+    the server record. Only works while the server has no row for this
+    device yet — once it exists, this is a no-op, so calling it again can't
+    be used to reset/inflate a device's balance."""
+    supabase = get_supabase_client()
+    if supabase is None:
+        return {"status": "skipped", "points": req.points, "unlocked_count": req.unlocked_count}
+
+    existing = supabase.table("app_users").select("device_id").eq("device_id", req.device_id).execute()
+    if existing.data:
+        row = _get_user_row(supabase, req.device_id)
+        return {"status": "already_exists", "points": row["points"], "unlocked_count": row["unlocked_count"]}
+
+    points = max(0, min(req.points, COST_LADDER[-1]))  # sanity-clamp an implausible pre-existing value
+    unlocked_count = max(0, min(req.unlocked_count, len(COST_LADDER)))
+    supabase.table("app_users").insert({
+        "device_id": req.device_id,
+        "points": points,
+        "unlocked_count": unlocked_count,
+        "last_seen": datetime.now(timezone.utc).isoformat(),
+    }).execute()
+    return {"status": "ok", "points": points, "unlocked_count": unlocked_count}
+
+
+@app.get("/state")
+def get_state(device_id: str = Query(...)) -> dict:
+    supabase = get_supabase_client()
+    if supabase is None:
+        return {"status": "skipped", "points": 0, "unlocked_count": 0}
+    row = _get_user_row(supabase, device_id)
+    return {"status": "ok", "points": row["points"], "unlocked_count": row["unlocked_count"]}
+
+
+class TrackEvent(BaseModel):
+    device_id: str
+    event_type: str
+    city: str | None = None
+    metadata: dict = {}
+
+
+@app.post("/track")
+def track_event(event: TrackEvent) -> dict:
+    supabase = get_supabase_client()
+    if supabase is None:
+        return {"status": "skipped"}  # local/dev without keys — no-op, not an error
+
+    if event.event_type not in _KNOWN_EVENT_TYPES:
+        return {"status": "rejected", "reason": "unknown_event_type"}
+
+    row = _get_user_row(supabase, event.device_id)
+    points = row["points"]
+    unlocked_count = row["unlocked_count"]
+
+    if event.event_type == "point_earned":
+        one_min_ago = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+        recent = (
+            supabase.table("app_events")
+            .select("id", count="exact")
+            .eq("device_id", event.device_id)
+            .eq("event_type", "point_earned")
+            .gte("created_at", one_min_ago)
+            .execute()
+        )
+        if (recent.count or 0) >= MAX_POINT_EVENTS_PER_MINUTE:
+            return {"status": "rejected", "reason": "rate_limited", "points": points, "unlocked_count": unlocked_count}
+        points += 1
+
+    elif event.event_type == "city_unlock":
+        cost = _unlock_cost(unlocked_count)
+        if points < cost:
+            return {
+                "status": "rejected", "reason": "insufficient_points",
+                "points": points, "unlocked_count": unlocked_count,
+            }
+        points -= cost
+        unlocked_count += 1
+
+    user_row = {
+        "device_id": event.device_id,
+        "points": points,
+        "unlocked_count": unlocked_count,
+        "last_seen": datetime.now(timezone.utc).isoformat(),
+    }
+    if event.city is not None:
+        user_row["city"] = event.city
+    supabase.table("app_users").upsert(user_row, on_conflict="device_id").execute()
+
+    supabase.table("app_events").insert({
+        "device_id": event.device_id,
+        "event_type": event.event_type,
+        "metadata": event.metadata,
+    }).execute()
+
+    return {"status": "ok", "points": points, "unlocked_count": unlocked_count}

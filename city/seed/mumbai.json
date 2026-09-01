@@ -1,0 +1,22 @@
+{
+  "id": "mumbai",
+  "name": "Mumbai",
+  "neighborhoods": [
+    {"id": "bandra", "name": "Bandra", "lat": 19.0596, "lon": 72.8295},
+    {"id": "andheri", "name": "Andheri", "lat": 19.1136, "lon": 72.8697},
+    {"id": "juhu", "name": "Juhu", "lat": 19.1075, "lon": 72.8263},
+    {"id": "colaba", "name": "Colaba", "lat": 18.9067, "lon": 72.8147},
+    {"id": "worli", "name": "Worli", "lat": 19.0176, "lon": 72.8162},
+    {"id": "dadar", "name": "Dadar", "lat": 19.0178, "lon": 72.8478},
+    {"id": "powai", "name": "Powai", "lat": 19.1176, "lon": 72.9060},
+    {"id": "malad", "name": "Malad", "lat": 19.1864, "lon": 72.8493},
+    {"id": "borivali", "name": "Borivali", "lat": 19.2307, "lon": 72.8567},
+    {"id": "chembur", "name": "Chembur", "lat": 19.0522, "lon": 72.9005},
+    {"id": "lower_parel", "name": "Lower Parel", "lat": 18.9967, "lon": 72.8300},
+    {"id": "vile_parle", "name": "Vile Parle", "lat": 19.0996, "lon": 72.8493},
+    {"id": "goregaon", "name": "Goregaon", "lat": 19.1663, "lon": 72.8526},
+    {"id": "thane", "name": "Thane", "lat": 19.2183, "lon": 72.9781},
+    {"id": "navi_mumbai", "name": "Navi Mumbai", "lat": 19.0330, "lon": 73.0297},
+    {"id": "fort", "name": "Fort", "lat": 18.9340, "lon": 72.8347}
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "id": "kolkata",
+  "name": "Kolkata",
+  "neighborhoods": [
+    {"id": "park_street", "name": "Park Street", "lat": 22.5535, "lon": 88.3524},
+    {"id": "salt_lake", "name": "Salt Lake", "lat": 22.5804, "lon": 88.4171},
+    {"id": "ballygunge", "name": "Ballygunge", "lat": 22.5271, "lon": 88.3648},
+    {"id": "alipore", "name": "Alipore", "lat": 22.5322, "lon": 88.3312},
+    {"id": "howrah", "name": "Howrah", "lat": 22.5958, "lon": 88.2636},
+    {"id": "new_town", "name": "New Town", "lat": 22.5809, "lon": 88.4632},
+    {"id": "gariahat", "name": "Gariahat", "lat": 22.5183, "lon": 88.3644},
+    {"id": "dum_dum", "name": "Dum Dum", "lat": 22.6420, "lon": 88.4200},
+    {"id": "behala", "name": "Behala", "lat": 22.4989, "lon": 88.3145},
+    {"id": "jadavpur", "name": "Jadavpur", "lat": 22.4990, "lon": 88.3714},
+    {"id": "esplanade", "name": "Esplanade", "lat": 22.5626, "lon": 88.3529},
+    {"id": "rajarhat", "name": "Rajarhat", "lat": 22.6086, "lon": 88.4708},
+    {"id": "tollygunge", "name": "Tollygunge", "lat": 22.4990, "lon": 88.3436},
+    {"id": "shyambazar", "name": "Shyambazar", "lat": 22.5983, "lon": 88.3736},
+    {"id": "kalighat", "name": "Kalighat", "lat": 22.5192, "lon": 88.3427},
+    {"id": "sealdah", "name": "Sealdah", "lat": 22.5675, "lon": 88.3708}
+  ]
+}

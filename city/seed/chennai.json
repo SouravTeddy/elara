@@ -1,0 +1,22 @@
+{
+  "id": "chennai",
+  "name": "Chennai",
+  "neighborhoods": [
+    {"id": "t_nagar", "name": "T Nagar", "lat": 13.0418, "lon": 80.2341},
+    {"id": "anna_nagar", "name": "Anna Nagar", "lat": 13.0850, "lon": 80.2101},
+    {"id": "adyar", "name": "Adyar", "lat": 13.0012, "lon": 80.2565},
+    {"id": "velachery", "name": "Velachery", "lat": 12.9791, "lon": 80.2183},
+    {"id": "mylapore", "name": "Mylapore", "lat": 13.0339, "lon": 80.2619},
+    {"id": "nungambakkam", "name": "Nungambakkam", "lat": 13.0604, "lon": 80.2425},
+    {"id": "besant_nagar", "name": "Besant Nagar", "lat": 12.9988, "lon": 80.2669},
+    {"id": "guindy", "name": "Guindy", "lat": 13.0067, "lon": 80.2206},
+    {"id": "porur", "name": "Porur", "lat": 13.0381, "lon": 80.1564},
+    {"id": "tambaram", "name": "Tambaram", "lat": 12.9249, "lon": 80.1000},
+    {"id": "egmore", "name": "Egmore", "lat": 13.0732, "lon": 80.2609},
+    {"id": "vadapalani", "name": "Vadapalani", "lat": 13.0503, "lon": 80.2126},
+    {"id": "perambur", "name": "Perambur", "lat": 13.1121, "lon": 80.2334},
+    {"id": "sholinganallur", "name": "Sholinganallur", "lat": 12.9010, "lon": 80.2279},
+    {"id": "omr", "name": "OMR", "lat": 12.8956, "lon": 80.2270},
+    {"id": "kilpauk", "name": "Kilpauk", "lat": 13.0827, "lon": 80.2422}
+  ]
+}
