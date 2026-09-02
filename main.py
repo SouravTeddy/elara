@@ -8,11 +8,13 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
 from fastapi import FastAPI, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 
 from city.gazetteer import load_neighborhoods
 from crawler.scheduler import register_crawl_jobs
 from db.supabase_client import get_supabase_client
+from share import render_share_page
 
 load_dotenv()
 
@@ -109,6 +111,27 @@ def city_feed(city: str = Query(...)) -> list[dict]:
         .execute()
     )
     return response.data
+
+
+@app.get("/s/{story_id}", response_class=HTMLResponse)
+def share_preview(story_id: str) -> str:
+    """Public, no-app-required preview a shared story link opens to —
+    headline + partial body, then a straight-to-source "Read full story"
+    button (no gate), with a quiet "open Elara" hook underneath. See
+    share.py for the actual page; this route just fetches the row."""
+    supabase = get_supabase_client()
+    item = None
+    if supabase is not None:
+        try:
+            response = supabase.table("city_events").select("*").eq("id", story_id).limit(1).execute()
+            if response.data:
+                item = response.data[0]
+        except Exception:
+            # A malformed story_id (not a valid uuid) raises a Postgres type
+            # error via PostgREST rather than just returning no rows —
+            # treat that the same as "not found" instead of a 500.
+            logger.warning("share_preview: lookup failed for story_id=%s", story_id, exc_info=True)
+    return render_share_page(item)
 
 
 @app.get("/city/{city_id}/neighborhoods")
