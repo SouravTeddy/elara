@@ -51,14 +51,24 @@ def _pin_svg(width_px: int, color: str) -> str:
     )
 
 
-def _page_shell(body: str, title: str = "Elara", og_description: str = "") -> str:
+def _page_shell(body: str, title: str = "Elara", og_description: str = "", image_url: str | None = None) -> str:
     og_tags = (
         f'<meta property="og:title" content="{title}">\n'
         f'<meta property="og:description" content="{og_description}">\n'
-        f'<meta property="og:type" content="article">'
-        # og:image intentionally omitted — needs a Pillow-rendered card image
-        # (see share.py's module docstring), not built yet.
+        f'<meta property="og:type" content="article">\n'
     )
+    if image_url:
+        og_tags += (
+            f'<meta property="og:image" content="{html.escape(image_url)}">\n'
+            f'<meta property="og:image:width" content="1200">\n'
+            f'<meta property="og:image:height" content="630">\n'
+            # X/Twitter has its own separate card tags — it doesn't reliably
+            # fall back to og:* alone, so these are needed too, not redundant.
+            f'<meta name="twitter:card" content="summary_large_image">\n'
+            f'<meta name="twitter:title" content="{title}">\n'
+            f'<meta name="twitter:description" content="{og_description}">\n'
+            f'<meta name="twitter:image" content="{html.escape(image_url)}">'
+        )
     return f'''<!doctype html>
 <html>
 <head>
@@ -117,7 +127,7 @@ def _page_shell(body: str, title: str = "Elara", og_description: str = "") -> st
 </html>'''
 
 
-def render_share_page(item: dict | None) -> str:
+def render_share_page(item: dict | None, image_url: str | None = None) -> str:
     if item is None:
         body = f'''
   <div class="top">{_pin_svg(17, "var(--pin-ink)")}<span class="word">Elara</span></div>
@@ -149,4 +159,5 @@ def render_share_page(item: dict | None) -> str:
         body,
         title=f"{headline} — Elara",
         og_description=subtitle,
+        image_url=image_url,
     )

@@ -6,15 +6,16 @@ from datetime import datetime, timedelta, timezone
 import anthropic
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, Response
 from pydantic import BaseModel
 
 from city.gazetteer import load_neighborhoods
 from crawler.scheduler import register_crawl_jobs
 from db.supabase_client import get_supabase_client
 from share import render_share_page
+from share_image import render_share_image
 
 load_dotenv()
 
@@ -113,25 +114,42 @@ def city_feed(city: str = Query(...)) -> list[dict]:
     return response.data
 
 
+def _fetch_story(story_id: str) -> dict | None:
+    supabase = get_supabase_client()
+    if supabase is None:
+        return None
+    try:
+        response = supabase.table("city_events").select("*").eq("id", story_id).limit(1).execute()
+        return response.data[0] if response.data else None
+    except Exception:
+        # A malformed story_id (not a valid uuid) raises a Postgres type
+        # error via PostgREST rather than just returning no rows — treat
+        # that the same as "not found" instead of a 500.
+        logger.warning("_fetch_story: lookup failed for story_id=%s", story_id, exc_info=True)
+        return None
+
+
 @app.get("/s/{story_id}", response_class=HTMLResponse)
-def share_preview(story_id: str) -> str:
+def share_preview(story_id: str, request: Request) -> str:
     """Public, no-app-required preview a shared story link opens to —
     headline + partial body, then a straight-to-source "Read full story"
     button (no gate), with a quiet "open Elara" hook underneath. See
     share.py for the actual page; this route just fetches the row."""
-    supabase = get_supabase_client()
-    item = None
-    if supabase is not None:
-        try:
-            response = supabase.table("city_events").select("*").eq("id", story_id).limit(1).execute()
-            if response.data:
-                item = response.data[0]
-        except Exception:
-            # A malformed story_id (not a valid uuid) raises a Postgres type
-            # error via PostgREST rather than just returning no rows —
-            # treat that the same as "not found" instead of a 500.
-            logger.warning("share_preview: lookup failed for story_id=%s", story_id, exc_info=True)
-    return render_share_page(item)
+    image_url = f"{str(request.base_url).rstrip('/')}/s/{story_id}/image.png"
+    return render_share_page(_fetch_story(story_id), image_url)
+
+
+@app.get("/s/{story_id}/image.png")
+def share_preview_image(story_id: str) -> Response:
+    """The branded card image share_preview's og:image/twitter:image point
+    at — generated on the fly (Pillow, see share_image.py), not cached on
+    disk. Falls back to a plain not-found card rather than a broken image
+    if the story's gone, since link-preview scrapers won't render alt text."""
+    item = _fetch_story(story_id)
+    if item is None:
+        item = {"headline": "This story isn't around anymore", "subtitle": "", "category": "news", "neighborhood": None}
+    png_bytes = render_share_image(item)
+    return Response(content=png_bytes, media_type="image/png")
 
 
 @app.get("/city/{city_id}/neighborhoods")
@@ -158,7 +176,11 @@ MAX_POINT_EVENTS_PER_MINUTE = 20
 
 _KNOWN_EVENT_TYPES = {
     "session_start", "point_earned", "city_unlock", "feedback_click", "about_us_click",
+    "share_app_click", "share_news",
 }
+
+SHARE_NEWS_POINTS = 10
+REFERRAL_POINTS = 50
 
 
 def _unlock_cost(unlocked_count: int) -> int:
@@ -257,6 +279,24 @@ def track_event(event: TrackEvent) -> dict:
         points -= cost
         unlocked_count += 1
 
+    elif event.event_type == "share_news":
+        # +10 once per (device, story) — otherwise repeatedly hitting the
+        # share sheet on the same story would farm unlimited points.
+        story_id = event.metadata.get("story_id")
+        if not story_id:
+            return {"status": "rejected", "reason": "missing_story_id", "points": points, "unlocked_count": unlocked_count}
+        already_shared = (
+            supabase.table("app_events")
+            .select("id", count="exact")
+            .eq("device_id", event.device_id)
+            .eq("event_type", "share_news")
+            .contains("metadata", {"story_id": story_id})
+            .execute()
+        )
+        if (already_shared.count or 0) > 0:
+            return {"status": "rejected", "reason": "already_shared", "points": points, "unlocked_count": unlocked_count}
+        points += SHARE_NEWS_POINTS
+
     user_row = {
         "device_id": event.device_id,
         "points": points,
@@ -274,3 +314,69 @@ def track_event(event: TrackEvent) -> dict:
     }).execute()
 
     return {"status": "ok", "points": points, "unlocked_count": unlocked_count}
+
+
+class ReferralRequest(BaseModel):
+    referred_device_id: str
+    referrer_device_id: str
+
+
+@app.post("/referral")
+def credit_referral(req: ReferralRequest) -> dict:
+    """Called once by a NEW visitor's device when it opens the app via
+    someone else's share link (?ref=<referrer_device_id>) — credits BOTH
+    the referrer AND the caller (mutual, +50 each), which is why this
+    can't just be a /track event (those only ever credit event.device_id's
+    own account, never a second, different account).
+
+    De-duped per referred device: the frontend also guards this with a
+    localStorage flag so it only ever calls this once, but the guard lives
+    here too since a client-side flag alone isn't trustworthy — someone
+    could clear localStorage and revisit the same link to farm more
+    credits otherwise."""
+    supabase = get_supabase_client()
+    if supabase is None:
+        return {"status": "skipped"}
+
+    if req.referred_device_id == req.referrer_device_id:
+        return {"status": "rejected", "reason": "self_referral"}
+
+    already_credited = (
+        supabase.table("app_events")
+        .select("id", count="exact")
+        .eq("event_type", "referral_credit")
+        .contains("metadata", {"referred_device_id": req.referred_device_id})
+        .execute()
+    )
+    if (already_credited.count or 0) > 0:
+        return {"status": "rejected", "reason": "already_credited"}
+
+    now = datetime.now(timezone.utc).isoformat()
+
+    referrer_row = _get_user_row(supabase, req.referrer_device_id)
+    supabase.table("app_users").upsert({
+        "device_id": req.referrer_device_id,
+        "points": referrer_row["points"] + REFERRAL_POINTS,
+        "unlocked_count": referrer_row["unlocked_count"],
+        "last_seen": now,
+    }, on_conflict="device_id").execute()
+
+    referred_row = _get_user_row(supabase, req.referred_device_id)
+    referred_points = referred_row["points"] + REFERRAL_POINTS
+    supabase.table("app_users").upsert({
+        "device_id": req.referred_device_id,
+        "points": referred_points,
+        "unlocked_count": referred_row["unlocked_count"],
+        "last_seen": now,
+    }, on_conflict="device_id").execute()
+
+    supabase.table("app_events").insert({
+        "device_id": req.referrer_device_id,
+        "event_type": "referral_credit",
+        "metadata": {"referred_device_id": req.referred_device_id},
+    }).execute()
+
+    # The referred device is the one making this request and needs its own
+    # new totals back to update its local UI immediately — it may have had
+    # no prior state at all (brand new device).
+    return {"status": "ok", "points": referred_points, "unlocked_count": referred_row["unlocked_count"]}
