@@ -38,7 +38,15 @@
      elements one at a time, since it's a browser default, not something
      specific to the filter pills or chip that happened to get reported. */
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-  html, body { margin: 0; height: 100%; background: var(--bg); font-family: 'IBM Plex Sans', sans-serif; overflow: hidden; }
+  /* position:fixed on body (not just overflow:hidden) is load-bearing on
+     mobile: an off-screen panel positioned with right:0 + translateX(100%)
+     (the pts-panel, and the drawer's own left:0 equivalent) can still make
+     some mobile browsers think the page is wider than the device and
+     auto-zoom-out to fit it, even with overflow:hidden set — overflow:hidden
+     alone doesn't reliably stop that. Fixed positioning on body strictly
+     clips the whole page to the visual viewport with no exception for it. */
+  html { height: 100%; overflow: hidden; }
+  body { margin: 0; width: 100%; height: 100%; position: fixed; inset: 0; background: var(--bg); font-family: 'IBM Plex Sans', sans-serif; overflow: hidden; }
   #map { position: absolute; inset: 0; }
   /* tint removed per feedback — plain Positron now, closer to stock Google Maps */
 
