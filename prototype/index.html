@@ -124,27 +124,43 @@
   }
   .peek-banner.show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
 
-  /* Points badge — a small "dispatch stamp," same card language as the
-     sheet's own rotated SOURCE stamp (cream, ink border, -2deg tilt),
-     rather than another cream pill like the city chip. Everyday +1s are
-     a quiet scale pulse; reaching the next city-unlock threshold turns
-     on a persistent box-shadow glow (never a floating blob — box-shadow
-     traces the badge's own edge) that STAYS lit through further reads
-     until it's actually spent, with a slow low-amplitude breathe so it
-     can't be missed without ever feeling punchy. */
+  /* Points badge — a plain 44x44 circular icon button matching the
+     hamburger's own footprint and "just the glyph, drop-shadow for
+     contrast against the busy map" treatment, not another card like the
+     city chip. The ring's own fill arc IS live progress toward the next
+     unlock, so the icon carries real information at a glance instead of
+     being a static glyph. Everyday +1s are a quiet scale pulse; reaching
+     the next unlock threshold turns on a persistent box-shadow glow
+     (never a floating blob — box-shadow traces the ring's own circle)
+     that STAYS lit through further reads until it's actually spent, with
+     a slow low-amplitude breathe so it can't be missed without feeling
+     punchy. Tapping it opens ptsPanel (see below), replacing what used to
+     be a transient tap-message. */
   .points-badge {
     pointer-events: auto; position: relative; cursor: pointer;
-    display: flex; align-items: baseline; gap: 5px;
-    background: #fffdf8; border: 1.5px solid var(--pin-ink); padding: 7px 13px;
-    transform: rotate(-2deg); font-family: 'IBM Plex Mono', monospace;
+    width: 44px; height: 44px; border-radius: 50%;
     transition: box-shadow 0.5s ease, opacity 0.3s ease, filter 0.3s ease;
     box-shadow: 0 0 0 0 rgba(43,43,43,0);
   }
-  .points-badge .pts-lbl { font-size: 9.5px; letter-spacing: 0.08em; color: #8a8578; text-transform: uppercase; }
-  .points-badge .pts-count { font-family: 'Fredoka', sans-serif; font-size: 16px; font-weight: 700; color: #1c1c1c; font-variant-numeric: tabular-nums; }
+  .points-badge .pts-ring-svg {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    transform: rotate(-90deg); /* so the fill arc starts at 12 o'clock, not 3 o'clock */
+    filter: drop-shadow(0 1px 2px rgba(90,60,30,0.4)) drop-shadow(0 0 1px rgba(245,235,224,0.9));
+  }
+  .points-badge .pts-ring-track { fill: none; stroke: rgba(43,43,43,0.18); stroke-width: 3; }
+  .points-badge .pts-ring-fill {
+    fill: none; stroke: var(--ink-strong); stroke-width: 3; stroke-linecap: round;
+    transition: stroke-dashoffset 0.4s ease;
+  }
+  .points-badge .pts-count {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    font-family: 'Fredoka', sans-serif; font-size: 12px; font-weight: 700; color: var(--ink);
+    font-variant-numeric: tabular-nums;
+    filter: drop-shadow(0 1px 2px rgba(245,235,224,0.9));
+  }
 
-  /* The everyday bump, the glow-pop, and the ready-label float are all
-     played from JS via element.animate() (see playBadgeBump / etc. in the
+  /* The everyday bump and the glow-pop are played from JS via
+     element.animate() (see playBadgeBump / playBadgeGlowPop in the
      script) rather than as CSS classes — a CSS remove-class/reflow/re-add
      restart left the animation stuck "finished" after its first play, so
      it silently stopped replaying on the second and later awards. */
@@ -154,24 +170,6 @@
     0%, 100% { box-shadow: 0 0 0 2px var(--pin-ink), 0 0 14px 3px rgba(43,43,43,0.6), 0 0 28px 7px rgba(43,43,43,0.32); }
     50% { box-shadow: 0 0 0 2px var(--pin-ink), 0 0 20px 5px rgba(43,43,43,0.78), 0 0 38px 10px rgba(43,43,43,0.42); }
   }
-
-  .pts-ready-label {
-    position: absolute; top: 40px; right: 0; font-family: 'IBM Plex Mono', monospace; font-size: 10.5px;
-    letter-spacing: 0.05em; color: #1c1c1c; background: #fffdf8; border: 1.5px solid var(--pin-ink);
-    padding: 3px 8px; opacity: 0; white-space: nowrap; pointer-events: none;
-  }
-
-  /* Tap-to-reveal status — the app's own two type voices: Playfair
-     Display (the sheet's headline font) for the emphatic unlock invite,
-     wire-style mono for a plain progress fact. */
-  .pts-tap-msg {
-    position: absolute; top: 40px; right: 0; font-family: 'IBM Plex Mono', monospace; font-size: 10.5px;
-    letter-spacing: 0.03em; color: #1c1c1c; background: #fffdf8; border: 1.5px solid var(--pin-ink);
-    padding: 6px 11px; white-space: nowrap; opacity: 0; pointer-events: none;
-    transform: translateY(-4px); transition: opacity 0.2s ease, transform 0.2s ease;
-  }
-  .pts-tap-msg.cta { font-family: 'Playfair Display', serif; font-weight: 700; font-size: 13px; letter-spacing: 0; }
-  .pts-tap-msg.show { opacity: 1; transform: translateY(0); }
 
   /* Small ink fragment poof on every +1 — quiet cousin of the sheet's own
      dismiss burst, same technique, scaled down. */
@@ -183,6 +181,68 @@
     0% { transform: translate(-50%,-50%) translate(0,0) scale(1); opacity: 0.55; }
     100% { transform: translate(-50%,-50%) translate(var(--fx),var(--fy)) scale(0.3); opacity: 0; }
   }
+
+  /* ---- Points panel — mirrors the drawer's own visual language (cream,
+     ink border, Fredoka headers) but opens from the RIGHT with a solid
+     (not hazy/blurred) background, so it never reads as the same menu
+     even though the family resemblance is deliberate. Reuses --drawer-w
+     for the same width both panels share. ---- */
+  .pts-backdrop {
+    position: absolute; inset: 0; background: rgba(43,43,43,0.15); z-index: 20;
+    opacity: 0; pointer-events: none; transition: opacity 0.3s ease;
+  }
+  .pts-backdrop.open { opacity: 1; pointer-events: auto; }
+  .pts-panel {
+    position: absolute; top: 0; bottom: 0; right: 0; width: var(--drawer-w); z-index: 21;
+    background: var(--bg); border-left: 1.5px solid var(--pin-ink);
+    box-shadow: -8px 0 24px rgba(60,40,20,0.18);
+    transform: translateX(100%); transition: transform 0.32s cubic-bezier(.32,.9,.4,1);
+    padding: 24px 20px; overflow-y: auto;
+  }
+  .pts-panel.open { transform: translateX(0); }
+  .pts-panel-head { text-align: center; margin-bottom: 18px; }
+  .pts-panel-count { font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 40px; color: var(--ink); font-variant-numeric: tabular-nums; }
+  .pts-panel-lbl { font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; letter-spacing: 0.1em; text-transform: uppercase; color: var(--ink-body); margin-top: 2px; }
+
+  .pts-total-row { text-align: center; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; color: var(--ink-body); margin-bottom: 10px; }
+  .pts-total-row b { font-family: 'Fredoka', sans-serif; font-weight: 700; color: var(--ink-strong); font-size: 15px; }
+  .pts-progress-track { height: 8px; background: rgba(43,43,43,0.1); border-radius: 999px; overflow: hidden; margin-bottom: 6px; }
+  .pts-progress-fill { height: 100%; width: 0%; background: var(--ink-strong); border-radius: 999px; transition: width 0.4s ease; }
+  .pts-progress-note { font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; color: var(--ink-body); text-align: center; margin-bottom: 6px; }
+
+  /* Only ever visible once ready — the panel could already tell you "ready
+     to unlock," but never where to actually act on that, so this is the
+     one thing left after that: what to do, and where. Reuses the drawer
+     badge's own ready-glow (costGlowBreathe) so it reads as the same
+     "you can act now" cue as everywhere else in the app. */
+  .pts-cta {
+    display: none; width: 100%; margin: 4px 0 22px; padding: 11px 14px;
+    font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 15px; letter-spacing: 0.01em;
+    background: var(--ink-strong); color: #fffdf8; border: 1.5px solid var(--pin-ink); border-radius: 8px;
+    cursor: pointer; text-align: center;
+    animation: costGlowBreathe 2.6s ease-in-out infinite;
+  }
+  .pts-cta.show { display: block; }
+
+  .pts-section-lbl { font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; letter-spacing: 0.1em; color: #8a8578; text-transform: uppercase; margin-bottom: 10px; }
+
+  .pts-tier { display: flex; align-items: center; gap: 9px; padding: 6px 0; }
+  .pts-tier .tier-label { font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; color: var(--ink-body); flex: 1; }
+  .pts-tier .tier-cost { font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: var(--ink-body); }
+  .pts-tier .tier-check {
+    width: 16px; height: 16px; border-radius: 50%; background: var(--ink-strong); color: #fffdf8;
+    font-size: 10px; display: flex; align-items: center; justify-content: center; flex: none;
+  }
+  .pts-tier .tier-dot { width: 16px; height: 16px; flex: none; position: relative; }
+  .pts-tier .tier-dot::before { content: ''; position: absolute; inset: 3px; border-radius: 50%; background: var(--ink-strong); }
+  .pts-tier.future { padding-left: 25px; }
+  .pts-tier.current .tier-label, .pts-tier.current .tier-cost { color: var(--ink); font-weight: 600; }
+  .pts-tier.done .tier-label, .pts-tier.done .tier-cost { opacity: 0.6; }
+
+  .pts-way { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+  .pts-way svg { width: 17px; height: 17px; color: var(--pin-ink); flex: none; }
+  .pts-way .label { font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 14px; color: var(--ink); flex: 1; }
+  .pts-way .amount { font-family: 'IBM Plex Mono', monospace; font-weight: 600; font-size: 12px; color: var(--ink-strong); }
 
   /* Floats up from wherever the balloon-pop burst actually happens (the
      sheet's own on-screen position, set as fixed left/top in JS) — not
@@ -810,10 +870,11 @@
   <div class="peek-slot" id="peekSlot"><div class="peek-lottie" id="peekLottie"></div></div>
   <div class="peek-banner" id="peekBanner">I can sniff out what's near you — tap to allow location</div>
   <div class="points-badge" id="pointsBadge">
-    <span class="pts-lbl">Pts</span>
+    <svg class="pts-ring-svg" viewBox="0 0 44 44">
+      <circle class="pts-ring-track" cx="22" cy="22" r="18"/>
+      <circle class="pts-ring-fill" id="pointsRingFill" cx="22" cy="22" r="18"/>
+    </svg>
     <span class="pts-count" id="pointsCount">0</span>
-    <div class="pts-ready-label" id="pointsReadyLabel">READY TO UNLOCK</div>
-    <div class="pts-tap-msg" id="pointsTapMsg"></div>
   </div>
 </div>
 
@@ -890,6 +951,36 @@
   <button class="action-row" id="shareAppBtn" type="button"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.5" x2="15.4" y2="6.5"/><line x1="8.6" y1="13.5" x2="15.4" y2="17.5"/></svg>Invite friends</button>
   <a class="action-row" id="feedbackLink" href="mailto:hello@uncoverroads.com?subject=feedback%20on%20elara"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 6 L12 13 L21 6"/></svg>Feedback</a>
   <a class="action-row subtle" id="aboutUsLink" href="https://uncoverroads.com/" target="_blank" rel="noopener noreferrer">About Us</a>
+</div>
+
+<div class="pts-backdrop" id="ptsBackdrop"></div>
+<div class="pts-panel" id="ptsPanel">
+  <div class="pts-panel-head">
+    <div class="pts-panel-count" id="ptsPanelCount">0</div>
+    <div class="pts-panel-lbl">Points</div>
+  </div>
+
+  <div class="pts-total-row" id="ptsTotalRow"></div>
+  <div class="pts-progress-track"><div class="pts-progress-fill" id="ptsProgressFill"></div></div>
+  <p class="pts-progress-note" id="ptsProgressNote"></p>
+  <button class="pts-cta" id="ptsCta" type="button">Unlock now →</button>
+
+  <div class="pts-section-lbl">Unlock pricing</div>
+  <div id="ptsTierList"></div>
+
+  <div class="pts-section-lbl" style="margin-top:22px;">Ways to earn</div>
+  <div class="pts-way">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 6 L12 13 L21 6"/></svg>
+    <span class="label">Read a story</span><span class="amount">+1</span>
+  </div>
+  <div class="pts-way">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.5" x2="15.4" y2="6.5"/><line x1="8.6" y1="13.5" x2="15.4" y2="17.5"/></svg>
+    <span class="label">Share a story</span><span class="amount">+10</span>
+  </div>
+  <div class="pts-way">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 C7 2 4 5.5 4 9.5 C4 15 12 22 12 22 C12 22 20 15 20 9.5 C20 5.5 17 2 12 2 Z"/><circle cx="12" cy="9.5" r="2.6"/></svg>
+    <span class="label">Invite a friend</span><span class="amount">+50</span>
+  </div>
 </div>
 
 <script id="catPeekData" type="application/json">{"v": "5.1.13", "fr": 25, "ip": 0, "op": 77, "w": 1440, "h": 2560, "nm": "appy_present", "ddd": 0, "assets": [], "layers": [{"ddd": 0, "ind": 2, "ty": 3, "nm": "Nul 1", "sr": 1, "ks": {"o": {"a": 0, "k": 0, "ix": 11}, "r": {"a": 0, "k": 0, "ix": 10}, "p": {"a": 1, "k": [{"i": {"x": 0.833, "y": 0.833}, "o": {"x": 0.167, "y": 0.167}, "n": "0p833_0p833_0p167_0p167", "t": 11, "s": [578, 3266, 0], "e": [578, 2556, 0], "to": [0, 0, 0], "ti": [0, 0, 0]}, {"t": 24}], "ix": 2}, "a": {"a": 0, "k": [0, 0, 0], "ix": 1}, "s": {"a": 0, "k": [183, 183, 100], "ix": 6}}, "ao": 0, "ip": 11, "op": 386, "st": 11, "bm": 0}, {"ddd": 0, "ind": 5, "ty": 4, "nm": "ojo izq Silhouettes", "parent": 2, "sr": 1, "ks": {"o": {"a": 0, "k": 100, "ix": 11}, "r": {"a": 0, "k": 0, "ix": 10}, "p": {"a": 1, "k": [{"i": {"x": 0.833, "y": 0.833}, "o": {"x": 0.167, "y": 0.167}, "n": "0p833_0p833_0p167_0p167", "t": 30, "s": [-26.17, -70.771, 0], "e": [-49.121, -84.978, 0], "to": [0, 0, 0], "ti": [0, 0, 0]}, {"i": {"x": 0.833, "y": 0.833}, "o": {"x": 0.167, "y": 0.167}, "n": "0p833_0p833_0p167_0p167", "t": 35, "s": [-49.121, -84.978, 0], "e": [-22.891, -84.978, 0], "to": [0, 0, 0], "ti": [0, 0, 0]}, {"i": {"x": 0.833, "y": 0.833}, "o": {"x": 0.167, "y": 0.167}, "n": "0p833_0p833_0p167_0p167", "t": 62, "s": [-22.891, -84.978, 0], "e": [-26.17, -70.771, 0], "to": [0, 0, 0], "ti": [0, 0, 0]}, {"t": 67}], "ix": 2}, "a": {"a": 0, "k": [48.044, 48.045, 0], "ix": 1}, "s": {"a": 0, "k": [100, 100, 100], "ix": 6}}, "ao": 0, "shapes": [{"ty": "gr", "it": [{"ind": 0, "ty": "sh", "ix": 1, "ks": {"a": 0, "k": {"i": [[0, -26.397], [-26.396, 0], [0, 26.396], [26.396, 0]], "o": [[0, 26.396], [26.396, -0.001], [0, -26.396], [-26.397, 0]], "v": [[-47.794, 0], [-0.001, 47.794], [47.794, -0.001], [0, -47.794]], "c": true}, "ix": 2}, "nm": "Trac\u00c3\u00a9 1", "mn": "ADBE Vector Shape - Group", "hd": false}, {"ty": "fl", "c": {"a": 0, "k": [0.128999986836, 0.128999986836, 0.128999986836, 1], "ix": 4}, "o": {"a": 0, "k": 100, "ix": 5}, "r": 1, "nm": "Fond 1", "mn": "ADBE Vector Graphic - Fill", "hd": false}, {"ty": "tr", "p": {"a": 0, "k": [48.044, 48.045], "ix": 2}, "a": {"a": 0, "k": [0, 0], "ix": 1}, "s": {"a": 0, "k": [100, 100], "ix": 3}, "r": {"a": 0, "k": 0, "ix": 6}, "o": {"a": 0, "k": 100, "ix": 7}, "sk": {"a": 0, "k": 0, "ix": 4}, "sa": {"a": 0, "k": 0, "ix": 5}, "nm": "Transformer "}], "nm": "Groupe 1", "np": 2, "cix": 2, "ix": 1, "mn": "ADBE Vector Group", "hd": false}], "ip": 0, "op": 375, "st": 0, "bm": 0}, {"ddd": 0, "ind": 6, "ty": 4, "nm": "ojo der Silhouettes", "parent": 2, "sr": 1, "ks": {"o": {"a": 0, "k": 100, "ix": 11}, "r": {"a": 0, "k": 0, "ix": 10}, "p": {"a": 1, "k": [{"i": {"x": 0.833, "y": 0.833}, "o": {"x": 0.167, "y": 0.167}, "n": "0p833_0p833_0p167_0p167", "t": 30, "s": [172.758, -68.586, 0], "e": [166.201, -82.794, 0], "to": [0, 0, 0], "ti": [0, 0, 0]}, {"i": {"x": 0.833, "y": 0.833}, "o": {"x": 0.167, "y": 0.167}, "n": "0p833_0p833_0p167_0p167", "t": 35, "s": [166.201, -82.794, 0], "e": [194.616, -83.887, 0], "to": [0, 0, 0], "ti": [0, 0, 0]}, {"i": {"x": 0.833, "y": 0.833}, "o": {"x": 0.167, "y": 0.167}, "n": "0p833_0p833_0p167_0p167", "t": 62, "s": [194.616, -83.887, 0], "e": [172.758, -68.586, 0], "to": [0, 0, 0], "ti": [0, 0, 0]}, {"t": 67}], "ix": 2}, "a": {"a": 0, "k": [48.045, 48.044, 0], "ix": 1}, "s": {"a": 0, "k": [100, 100, 100], "ix": 6}}, "ao": 0, "shapes": [{"ty": "gr", "it": [{"ind": 0, "ty": "sh", "ix": 1, "ks": {"a": 0, "k": {"i": [[0, -26.397], [-26.396, 0], [0, 26.396], [26.396, 0]], "o": [[0, 26.396], [26.396, -0.001], [0, -26.396], [-26.396, 0]], "v": [[-47.794, 0], [-0.001, 47.794], [47.794, -0.001], [-0.001, -47.794]], "c": true}, "ix": 2}, "nm": "Trac\u00c3\u00a9 1", "mn": "ADBE Vector Shape - Group", "hd": false}, {"ty": "fl", "c": {"a": 0, "k": [0.128999986836, 0.128999986836, 0.128999986836, 1], "ix": 4}, "o": {"a": 0, "k": 100, "ix": 5}, "r": 1, "nm": "Fond 1", "mn": "ADBE Vector Graphic - Fill", "hd": false}, {"ty": "tr", "p": {"a": 0, "k": [48.045, 48.045], "ix": 2}, "a": {"a": 0, "k": [0, 0], "ix": 1}, "s": {"a": 0, "k": [100, 100], "ix": 3}, "r": {"a": 0, "k": 0, "ix": 6}, "o": {"a": 0, "k": 100, "ix": 7}, "sk": {"a": 0, "k": 0, "ix": 4}, "sa": {"a": 0, "k": 0, "ix": 5}, "nm": "Transformer "}], "nm": "Groupe 1", "np": 2, "cix": 2, "ix": 1, "mn": "ADBE Vector Group", "hd": false}], "ip": 0, "op": 375, "st": 0, "bm": 0}, {"ddd": 0, "ind": 7, "ty": 4, "nm": "Calque 1 Silhouettes", "parent": 2, "sr": 1, "ks": {"o": {"a": 0, "k": 100, "ix": 11}, "r": {"a": 0, "k": 0, "ix": 10}, "p": {"a": 0, "k": [-0.076, 109.585, 0], "ix": 2}, "a": {"a": 0, "k": [335.986, 508.493, 0], "ix": 1}, "s": {"a": 0, "k": [100, 100, 100], "ix": 6}}, "ao": 0, "shapes": [{"ty": "gr", "it": [{"ind": 0, "ty": "sh", "ix": 1, "ks": {"a": 0, "k": {"i": [[-6.088, 0], [0, -6.092], [-10.139, 0], [0, 10.136], [-0.003, 0.101], [0, 0.101], [0, 0], [0, 6.128], [-15.059, 0], [0, -8.292], [9.56, -4.428], [0, 0], [0.003, -0.1], [0, -0.101], [-10.139, 0], [0, 10.136], [-6.088, 0], [0, -6.093], [22.296, 0], [7.381, 7.842], [11.591, 0], [0, 22.3]], "o": [[6.09, 0], [0, 10.137], [10.14, 0], [0, -0.101], [-0.003, -0.1], [0, 0], [-9.56, -4.429], [0, -8.291], [15.06, 0], [0, 6.128], [0, 0], [0, 0.101], [0.003, 0.101], [0, 10.136], [10.14, 0], [0, -6.093], [6.089, 0], [0, 22.3], [-11.59, 0.001], [-7.381, 7.842], [-22.296, 0], [0, -6.093]], "v": [[-58.824, -3.369], [-47.795, 7.659], [-29.412, 26.043], [-11.029, 7.659], [-10.999, 7.363], [-11.029, 7.068], [-11.029, -13.26], [-27.266, -33.089], [0, -48.102], [27.268, -33.089], [11.03, -13.26], [11.03, 7.068], [10.999, 7.363], [11.03, 7.659], [29.412, 26.042], [47.794, 7.659], [58.824, -3.37], [69.853, 7.659], [29.412, 48.101], [0, 35.329], [-29.412, 48.102], [-69.853, 7.66]], "c": true}, "ix": 2}, "nm": "Trac\u00c3\u00a9 1", "mn": "ADBE Vector Shape - Group", "hd": false}, {"ty": "fl", "c": {"a": 0, "k": [0.426999978458, 0.426999978458, 0.426999978458, 1], "ix": 4}, "o": {"a": 0, "k": 100, "ix": 5}, "r": 1, "nm": "Fond 1", "mn": "ADBE Vector Graphic - Fill", "hd": false}, {"ty": "tr", "p": {"a": 0, "k": [407.717, 410.813], "ix": 2}, "a": {"a": 0, "k": [0, 0], "ix": 1}, "s": {"a": 0, "k": [100, 100], "ix": 3}, "r": {"a": 0, "k": 0, "ix": 6}, "o": {"a": 0, "k": 100, "ix": 7}, "sk": {"a": 0, "k": 0, "ix": 4}, "sa": {"a": 0, "k": 0, "ix": 5}, "nm": "Transformer "}], "nm": "Groupe 1", "np": 2, "cix": 2, "ix": 1, "mn": "ADBE Vector Group", "hd": false}, {"ty": "gr", "it": [{"ind": 0, "ty": "sh", "ix": 1, "ks": {"a": 0, "k": {"i": [[0, -37.008], [-37.009, 0.001], [0, 37.008], [37.008, 0]], "o": [[0, 37.008], [37.007, 0], [0, -37.008], [-37.008, 0]], "v": [[-67.008, 0], [0, 67.008], [67.008, -0.001], [0, -67.009]], "c": true}, "ix": 2}, "nm": "Trac\u00c3\u00a9 1", "mn": "ADBE Vector Shape - Group", "hd": false}, {"ty": "fl", "c": {"a": 0, "k": [1, 0.823999980852, 0.081999999402, 1], "ix": 4}, "o": {"a": 0, "k": 100, "ix": 5}, "r": 1, "nm": "Fond 1", "mn": "ADBE Vector Graphic - Fill", "hd": false}, {"ty": "tr", "p": {"a": 0, "k": [299.261, 329.23], "ix": 2}, "a": {"a": 0, "k": [0, 0], "ix": 1}, "s": {"a": 0, "k": [100, 100], "ix": 3}, "r": {"a": 0, "k": 0, "ix": 6}, "o": {"a": 0, "k": 100, "ix": 7}, "sk": {"a": 0, "k": 0, "ix": 4}, "sa": {"a": 0, "k": 0, "ix": 5}, "nm": "Transformer "}], "nm": "Groupe 2", "np": 2, "cix": 2, "ix": 2, "mn": "ADBE Vector Group", "hd": false}, {"ty": "gr", "it": [{"ind": 0, "ty": "sh", "ix": 1, "ks": {"a": 0, "k": {"i": [[0, -37.008], [-37.008, 0.001], [0, 37.008], [37.008, 0]], "o": [[0, 37.008], [37.008, 0], [0, -37.008], [-37.008, 0]], "v": [[-67.009, 0], [0, 67.008], [67.009, -0.001], [0, -67.009]], "c": true}, "ix": 2}, "nm": "Trac\u00c3\u00a9 1", "mn": "ADBE Vector Shape - Group", "hd": false}, {"ty": "fl", "c": {"a": 0, "k": [1, 0.823999980852, 0.081999999402, 1], "ix": 4}, "o": {"a": 0, "k": 100, "ix": 5}, "r": 1, "nm": "Fond 1", "mn": "ADBE Vector Graphic - Fill", "hd": false}, {"ty": "tr", "p": {"a": 0, "k": [516.174, 329.229], "ix": 2}, "a": {"a": 0, "k": [0, 0], "ix": 1}, "s": {"a": 0, "k": [100, 100], "ix": 3}, "r": {"a": 0, "k": 0, "ix": 6}, "o": {"a": 0, "k": 100, "ix": 7}, "sk": {"a": 0, "k": 0, "ix": 4}, "sa": {"a": 0, "k": 0, "ix": 5}, "nm": "Transformer "}], "nm": "Groupe 3", "np": 2, "cix": 2, "ix": 3, "mn": "ADBE Vector Group", "hd": false}, {"ty": "gr", "it": [{"ind": 0, "ty": "sh", "ix": 1, "ks": {"a": 0, "k": {"i": [[0, 0], [25.902, -23.233], [0, 0], [0, 0], [0, 0], [0.05, -34.794], [0, 0], [0.392, 62.222], [31.775, 0.045], [0.153, -0.002], [-0.203, -31.985], [-65.704, -8.654], [-2.494, -0.004], [-1.219, 0.076], [0, 0], [-22.658, 50.5], [0, 41.875], [0, 0], [0, 0], [0, 0]], "o": [[0.05, -34.794], [0, 0], [0, 0], [0, 0], [-25.836, -23.307], [0, 0], [-19.955, -21.872], [-0.202, -31.831], [-0.155, 0], [-31.984, 0.202], [1.205, 190.77], [2.539, 0.336], [1.233, 0.002], [0, 0], [58.93, 0.084], [13.454, -23.624], [0, 0], [0, 0], [0, 0], [0, 0]], "v": [[335.687, -454.416], [268.651, -484.394], [156.972, -384.219], [-1.722, -384.443], [-113.113, -484.937], [-180.235, -455.147], [-181.228, 361.501], [-219.71, 240.436], [-277.529, 182.891], [-277.988, 182.891], [-335.533, 241.171], [-144.049, 507.373], [-136.498, 507.877], [-132.831, 507.714], [181.211, 508.159], [313.547, 422.599], [334.642, 325.355], [334.996, 26.531], [334.974, 26.531], [335, 26.531]], "c": true}, "ix": 2}, "nm": "Trac\u00c3\u00a9 1", "mn": "ADBE Vector Shape - Group", "hd": false}, {"ty": "fl", "c": {"a": 0, "k": [0.128999986836, 0.128999986836, 0.128999986836, 1], "ix": 4}, "o": {"a": 0, "k": 100, "ix": 5}, "r": 1, "nm": "Fond 1", "mn": "ADBE Vector Graphic - Fill", "hd": false}, {"ty": "tr", "p": {"a": 0, "k": [335.986, 508.494], "ix": 2}, "a": {"a": 0, "k": [0, 0], "ix": 1}, "s": {"a": 0, "k": [100, 100], "ix": 3}, "r": {"a": 0, "k": 0, "ix": 6}, "o": {"a": 0, "k": 100, "ix": 7}, "sk": {"a": 0, "k": 0, "ix": 4}, "sa": {"a": 0, "k": 0, "ix": 5}, "nm": "Transformer "}], "nm": "Groupe 4", "np": 2, "cix": 2, "ix": 4, "mn": "ADBE Vector Group", "hd": false}], "ip": 0, "op": 375, "st": 0, "bm": 0}], "markers": []}</script>
@@ -1114,19 +1205,61 @@ function setPoints(n) { localStorage.setItem(POINTS_KEY, String(n)); }
 
 let points = getPoints();
 let pointsReady = points >= NEXT_UNLOCK_COST;
-let pointsTapMsgTimer = null;
 
 const pointsBadgeEl = document.getElementById('pointsBadge');
 const pointsCountEl = document.getElementById('pointsCount');
+const pointsRingFillEl = document.getElementById('pointsRingFill');
 const floatPlusOneEl = document.getElementById('floatPlusOne');
-const pointsReadyLabelEl = document.getElementById('pointsReadyLabel');
-const pointsTapMsgEl = document.getElementById('pointsTapMsg');
+const ptsBackdropEl = document.getElementById('ptsBackdrop');
+const ptsPanelEl = document.getElementById('ptsPanel');
+const ptsPanelCountEl = document.getElementById('ptsPanelCount');
+const ptsTotalRowEl = document.getElementById('ptsTotalRow');
+const ptsProgressFillEl = document.getElementById('ptsProgressFill');
+const ptsProgressNoteEl = document.getElementById('ptsProgressNote');
+const ptsTierListEl = document.getElementById('ptsTierList');
+const ptsCtaEl = document.getElementById('ptsCta');
 
 // No K/L abbreviation, even at 5,00,000+ — just the plain number, with
 // Indian-style comma grouping for legibility at that many digits.
 function formatPoints(n) { return n.toLocaleString('en-IN'); }
 
-pointsCountEl.textContent = formatPoints(points);
+// Circumference of the ring's own r=18 circle (2*PI*18) — the fill arc's
+// stroke-dashoffset is set relative to this, so the visible arc length is
+// always literally "how full is this circle," not an approximation.
+const PTS_RING_CIRC = 2 * Math.PI * 18;
+pointsRingFillEl.style.strokeDasharray = String(PTS_RING_CIRC);
+
+// Single source of truth for both places the point count and unlock
+// progress render (the ring badge, and the panel it opens) — called
+// everywhere points/unlockedCount change instead of updating each display
+// separately, so the two can never drift out of sync with each other.
+function updatePointsDisplay() {
+  pointsCountEl.textContent = formatPoints(points);
+  const pct = Math.max(0, Math.min(1, points / NEXT_UNLOCK_COST));
+  pointsRingFillEl.style.strokeDashoffset = String(PTS_RING_CIRC * (1 - pct));
+
+  ptsPanelCountEl.textContent = formatPoints(points);
+  const remaining = Math.max(0, NEXT_UNLOCK_COST - points);
+  ptsTotalRowEl.innerHTML = `<b>${formatPoints(Math.min(points, NEXT_UNLOCK_COST))}</b> / ${formatPoints(NEXT_UNLOCK_COST)} pts to your next city`;
+  ptsProgressFillEl.style.width = (pct * 100) + '%';
+  ptsProgressNoteEl.textContent = pointsReady
+    ? `Ready to unlock · ${unlockedCount} of ${COST_LADDER.length} cities unlocked`
+    : `${formatPoints(remaining)} pts to go · ${unlockedCount} of ${COST_LADDER.length} cities unlocked`;
+  ptsCtaEl.classList.toggle('show', pointsReady);
+
+  ptsTierListEl.innerHTML = COST_LADDER.map((cost, i) => {
+    const state = i < unlockedCount ? 'done' : i === unlockedCount ? 'current' : 'future';
+    const marker = state === 'done' ? '<span class="tier-check">✓</span>'
+      : state === 'current' ? '<span class="tier-dot"></span>' : '';
+    return `<div class="pts-tier ${state}">${marker}<span class="tier-label">${i + 2}${ordinalSuffix(i + 2)} city</span><span class="tier-cost">${formatPoints(cost)} pts</span></div>`;
+  }).join('');
+}
+function ordinalSuffix(n) {
+  if (n % 100 >= 11 && n % 100 <= 13) return 'th';
+  return { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th';
+}
+
+updatePointsDisplay();
 if (pointsReady) pointsBadgeEl.classList.add('ready'); // silent on load — no pop for state already earned
 
 function spawnPointsFrags() {
@@ -1166,27 +1299,22 @@ function playFloatPlusOne(origin, text = '+1') {
     { transform: 'translate(-50%,-50%) translateY(-46px) scale(1)', opacity: 0 },
   ], { duration: 750, easing: 'ease-out' });
 }
+// No -2deg tilt here (unlike the drawer's dispatch-stamp badges) — the
+// ring matches the hamburger's own untilted "plain glyph" treatment, so
+// bumping in a rotation would fight that on every award.
 function playBadgeBump() {
   pointsBadgeEl.animate([
-    { transform: 'rotate(-2deg) scale(1)' },
-    { transform: 'rotate(-2deg) scale(1.06)', offset: 0.4 },
-    { transform: 'rotate(-2deg) scale(1)' },
+    { transform: 'scale(1)' },
+    { transform: 'scale(1.06)', offset: 0.4 },
+    { transform: 'scale(1)' },
   ], { duration: 320, easing: 'ease-out' });
 }
 function playBadgeGlowPop() {
   pointsBadgeEl.animate([
-    { transform: 'rotate(-2deg) scale(1)' },
-    { transform: 'rotate(-2deg) scale(1.14)', offset: 0.35 },
-    { transform: 'rotate(-2deg) scale(1)' },
+    { transform: 'scale(1)' },
+    { transform: 'scale(1.14)', offset: 0.35 },
+    { transform: 'scale(1)' },
   ], { duration: 500, easing: 'cubic-bezier(.34,1.4,.6,1)' });
-}
-function playReadyLabelFloat() {
-  pointsReadyLabelEl.animate([
-    { transform: 'translateY(-4px)', opacity: 0 },
-    { transform: 'translateY(0)', opacity: 1, offset: 0.2 },
-    { transform: 'translateY(0)', opacity: 1, offset: 0.8 },
-    { transform: 'translateY(4px)', opacity: 0 },
-  ], { duration: 1600, easing: 'ease-out' });
 }
 
 function awardPoint(origin) {
@@ -1195,7 +1323,7 @@ function awardPoint(origin) {
   // optimistic +1 gets rolled back rather than silently kept).
   points += 1;
   setPoints(points);
-  pointsCountEl.textContent = formatPoints(points);
+  updatePointsDisplay();
   playFloatPlusOne(origin);
   playBadgeBump();
   spawnPointsFrags();
@@ -1203,7 +1331,6 @@ function awardPoint(origin) {
     pointsReady = true;
     pointsBadgeEl.classList.add('ready');
     playBadgeGlowPop();
-    playReadyLabelFloat();
   }
   renderCityLocks();
 
@@ -1211,21 +1338,32 @@ function awardPoint(origin) {
     if (!res || typeof res.points !== 'number' || res.points === points) return;
     points = res.points;
     setPoints(points);
-    pointsCountEl.textContent = formatPoints(points);
+    updatePointsDisplay();
     pointsReady = points >= NEXT_UNLOCK_COST;
     pointsBadgeEl.classList.toggle('ready', pointsReady);
     renderCityLocks();
   });
 }
 
-pointsBadgeEl.addEventListener('click', () => {
-  pointsTapMsgEl.textContent = pointsReady
-    ? 'Unlock new city'
-    : `${formatPoints(NEXT_UNLOCK_COST - points)} points to the next city`;
-  pointsTapMsgEl.classList.toggle('cta', pointsReady);
-  pointsTapMsgEl.classList.add('show');
-  clearTimeout(pointsTapMsgTimer);
-  pointsTapMsgTimer = setTimeout(() => pointsTapMsgEl.classList.remove('show'), 2000);
+function setPtsPanelOpen(open) {
+  if (open) setMenuOpen(false); // the two edge panels never show at once
+  ptsBackdropEl.classList.toggle('open', open);
+  ptsPanelEl.classList.toggle('open', open);
+}
+pointsBadgeEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setPtsPanelOpen(!ptsPanelEl.classList.contains('open'));
+});
+ptsBackdropEl.addEventListener('click', () => setPtsPanelOpen(false));
+
+// The panel could already tell you "ready to unlock," but never where to
+// act on that — this is what actually gets you there: close this panel,
+// open the drawer, where the ready city badges are already glowing (see
+// renderCityLocks/costGlowBreathe).
+ptsCtaEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setPtsPanelOpen(false);
+  setMenuOpen(true);
 });
 
 // ---------------- city unlock badges ----------------
@@ -1319,7 +1457,7 @@ async function commitUnlock(badge) {
       setUnlockedCount(unlockedCount);
       NEXT_UNLOCK_COST = COST_LADDER[unlockedCount];
       pointsReady = points >= NEXT_UNLOCK_COST;
-      pointsCountEl.textContent = formatPoints(points);
+      updatePointsDisplay();
       pointsBadgeEl.classList.toggle('ready', pointsReady);
     }
     badge.classList.remove('expanded');
@@ -1343,7 +1481,7 @@ async function commitUnlock(badge) {
   setUnlockedCount(unlockedCount);
   NEXT_UNLOCK_COST = COST_LADDER[unlockedCount];
   pointsReady = points >= NEXT_UNLOCK_COST;
-  pointsCountEl.textContent = formatPoints(points);
+  updatePointsDisplay();
   pointsBadgeEl.classList.toggle('ready', pointsReady);
 
   expandedBadge = null;
@@ -1458,7 +1596,7 @@ const REFERRAL_CREDITED_KEY = 'elara_referral_credited';
       if (!res || res.status !== 'ok' || typeof res.points !== 'number') return;
       points = res.points;
       setPoints(points);
-      pointsCountEl.textContent = formatPoints(points);
+      updatePointsDisplay();
       pointsReady = points >= NEXT_UNLOCK_COST;
       pointsBadgeEl.classList.toggle('ready', pointsReady);
       renderCityLocks();
@@ -1497,7 +1635,7 @@ async function syncStateFromServer() {
   setUnlockedCount(unlockedCount);
   NEXT_UNLOCK_COST = COST_LADDER[unlockedCount];
   pointsReady = points >= NEXT_UNLOCK_COST;
-  pointsCountEl.textContent = formatPoints(points);
+  updatePointsDisplay();
   pointsBadgeEl.classList.toggle('ready', pointsReady);
   renderCityLocks();
 }
@@ -2030,6 +2168,7 @@ const hamFrame = { f: 0 };
 
 function setMenuOpen(open) {
   menuOpen = open;
+  if (open) setPtsPanelOpen(false); // the two edge panels never show at once
   drawerEl.classList.toggle('open', open);
   hamBtnEl.classList.toggle('open', open);
   cityChipEl.classList.toggle('hazy', open);
@@ -2623,7 +2762,7 @@ const sheetShareEl = document.getElementById('sheetShare');
 function awardShareBonus(origin, storyId) {
   points += SHARE_NEWS_POINTS;
   setPoints(points);
-  pointsCountEl.textContent = formatPoints(points);
+  updatePointsDisplay();
   fireBurst(origin); // the balloon pop
   playFloatPlusOne(origin, `+${SHARE_NEWS_POINTS}`);
   playBadgeBump();
@@ -2632,7 +2771,6 @@ function awardShareBonus(origin, storyId) {
     pointsReady = true;
     pointsBadgeEl.classList.add('ready');
     playBadgeGlowPop();
-    playReadyLabelFloat();
   }
   renderCityLocks();
 
@@ -2644,7 +2782,7 @@ function awardShareBonus(origin, storyId) {
       // a phantom +10 the account never actually got.
       points -= SHARE_NEWS_POINTS;
       setPoints(points);
-      pointsCountEl.textContent = formatPoints(points);
+      updatePointsDisplay();
       pointsReady = points >= NEXT_UNLOCK_COST;
       pointsBadgeEl.classList.toggle('ready', pointsReady);
       renderCityLocks();
@@ -2653,7 +2791,7 @@ function awardShareBonus(origin, storyId) {
     if (typeof res.points === 'number' && res.points !== points) {
       points = res.points;
       setPoints(points);
-      pointsCountEl.textContent = formatPoints(points);
+      updatePointsDisplay();
       pointsReady = points >= NEXT_UNLOCK_COST;
       pointsBadgeEl.classList.toggle('ready', pointsReady);
       renderCityLocks();
