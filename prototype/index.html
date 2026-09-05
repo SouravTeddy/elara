@@ -1713,11 +1713,21 @@ const catPeekData = JSON.parse(document.getElementById('catPeekData').textConten
 
 // Once location access is actually granted, the cat retires for good —
 // not the ambient loop only, but the tap trigger too. There's nothing
-// left for it to ask for. NOTE: the real navigator.geolocation call isn't
-// wired up yet (still just the tap interaction per current scope) — this
-// flag is the gate to check/set once that lands; nothing sets it today.
+// left for it to ask for.
 const NEAR_ME_GRANTED_KEY = 'elara_near_me_granted';
 function isNearMeGranted() { return localStorage.getItem(NEAR_ME_GRANTED_KEY) === '1'; }
+
+// isNearMeGranted() only means "this device successfully got a location
+// once before" — it can't tell us whether the BROWSER will still show a
+// real permission prompt on the next call. Some location-permission
+// choices ("Allow Once") make the browser re-prompt every single time
+// despite that; others ("Allow While Using App") never prompt again.
+// Auto-locating during the loading screen is fine for the latter but
+// surprises the user with an unexpected prompt for the former — check
+// the Permissions API (where supported) to tell which one this actually
+// is, rather than assuming. Starts as the best guess available
+// (isNearMeGranted() itself) until/unless that check resolves otherwise.
+let nearMeAutoSilent = isNearMeGranted();
 
 function positionPeekRig() {
   const chipRect = cityChipEl.getBoundingClientRect();
@@ -2030,8 +2040,9 @@ function requestNearMeLocation() {
   }
   navigator.geolocation.getCurrentPosition(
     (position) => {
-      // Granted — the cat retires for good (isNearMeGranted() gates it
-      // out everywhere from here on).
+      // Granted — the cat has nothing left to do this session either way.
+      // Whether it comes back on a LATER visit depends on nearMeAutoSilent,
+      // decided at load time (see the Permissions API check near the top).
       locationRequestPending = false;
       localStorage.setItem(NEAR_ME_GRANTED_KEY, '1');
       retreatCat();
@@ -2092,7 +2103,7 @@ function randomBetween(min, max) { return min + Math.random() * (max - min); }
 // then schedule the next cycle after a randomized gap — chained rather
 // than a fixed interval, so timing/depth/hold never repeat in lockstep.
 function runAmbientCycle() {
-  if (ambientStopped || isNearMeGranted()) return;
+  if (ambientStopped || nearMeAutoSilent) return;
   const depth = Math.random() < 0.5 ? 'half' : 'full';
   const holdMs = randomBetween(500, 1000);
   riseCat(depth);
@@ -2104,7 +2115,7 @@ function runAmbientCycle() {
 }
 
 function scheduleAmbientCycle() {
-  if (ambientStopped || isNearMeGranted()) return;
+  if (ambientStopped || nearMeAutoSilent) return;
   const delayMs = randomBetween(5000, 14000); // spaced out enough to never feel spammy
   peekTimers.push(setTimeout(runAmbientCycle, delayMs));
 }
@@ -2112,17 +2123,29 @@ function scheduleAmbientCycle() {
 positionPeekRig();
 scheduleAmbientCycle();
 
-// If permission was already granted on a previous visit, the cat and
-// banner are both permanently gated out by isNearMeGranted() — meaning
-// there's no tap left anywhere that could ever call requestNearMeLocation()
-// again. Without this, a device that already granted permission would
-// never re-fetch its location on a later visit at all, even though the
-// browser still has it. Nothing left to ask, so just go get it silently.
-if (isNearMeGranted()) requestNearMeLocation();
+// Confirm whether this is actually a silent-forever grant before doing
+// anything automatic. If the browser reports 'granted', no prompt will
+// ever show for this device again — safe to fetch location right now,
+// even during the loading screen. If it reports 'prompt' (or the API
+// isn't available to check), leave nearMeAutoSilent false — the cat/
+// banner/chip flow above stays available exactly like a first-ever visit,
+// so the next permission request only ever happens from a deliberate tap,
+// never as a surprise mid-load.
+(async () => {
+  if (!isNearMeGranted() || !(navigator.permissions && navigator.permissions.query)) return;
+  try {
+    const status = await navigator.permissions.query({ name: 'geolocation' });
+    nearMeAutoSilent = status.state === 'granted';
+  } catch (e) {
+    // Query unsupported/threw despite the API existing — keep the
+    // pre-check default rather than guessing further.
+  }
+  if (nearMeAutoSilent) requestNearMeLocation();
+})();
 
 cityChipEl.addEventListener('click', (e) => {
   e.stopPropagation(); // otherwise this bubbles to the document-level dismiss listener below and immediately retreats it again
-  if (isNearMeGranted()) return; // location already granted — the cat has nothing left to ask for, not even on a deliberate tap
+  if (nearMeAutoSilent) return; // truly silent from here on — the cat has nothing left to ask for, not even on a deliberate tap
   ambientStopped = true; // the user now knows about the cat — stop the passive hints for good
   clearPeekTimers();
   riseCat('full'); // a deliberate tap always gets the full reveal, never a randomized half-peek
