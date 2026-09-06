@@ -683,6 +683,9 @@
     letter-spacing: 0.06em; text-transform: uppercase; color: #1c1c1c;
     border: 1.5px solid #1c1c1c; padding: 6px 12px; transform: rotate(-2deg); text-decoration: none;
   }
+  /* Publisher name in the stamp itself ("Source: Reuters") rather than a
+     bare "Source" — same stamp, same function, just says who it's from. */
+  .sheet-src .who { color: var(--ink-strong); font-weight: 700; }
   /* Sits on the sheet's own top-right corner, half overlapping the edge —
      visible the instant the sheet opens, independent of the tag row's own
      layout, and deliberately bolder (filled, not outline) than the quiet
@@ -2776,7 +2779,21 @@ function openSheet(item, pinOuterEl) {
   document.getElementById('sheetTs').textContent = timeAgo(item.fetched_at);
   document.getElementById('sheetTitle').textContent = item.headline;
   document.getElementById('sheetSub').textContent = item.subtitle;
-  document.getElementById('sheetSrc').href = item.source_url;
+  const sheetSrcEl = document.getElementById('sheetSrc');
+  sheetSrcEl.href = item.source_url;
+  // Publisher name if we have one, else fall back to the bare domain
+  // (strip "www.") — either way the stamp names who it's actually from,
+  // not just a generic "Source".
+  let sourceLabel = item.source_name;
+  if (!sourceLabel) {
+    try { sourceLabel = new URL(item.source_url).hostname.replace(/^www\./, ''); }
+    catch (e) { sourceLabel = 'the source'; }
+  }
+  // Escaped even though source_name/domain is never really attacker-facing
+  // in practice — it's still external data (LLM/Serper-derived) going
+  // into innerHTML, so it gets the same treatment as any other.
+  const escapedLabel = sourceLabel.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  sheetSrcEl.innerHTML = `Source: <span class="who">${escapedLabel}</span>`;
   const { fresh, aged } = classify(item);
   sheetAgeNewEl.classList.toggle('show', fresh);
   sheetAgeOldSlotEl.classList.toggle('show', aged);

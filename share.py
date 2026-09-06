@@ -26,6 +26,11 @@ _WORDMARK_PATH_D = "M 468.14,367.75 C 469.62 368.81, 471.36 369.17, 474.61 368.6
 # back to the API's own Railway URL, which is NOT where the app actually
 # lives. Set ELARA_APP_URL once that's real.
 APP_URL = os.environ.get("ELARA_APP_URL", "https://elara-production-9688.up.railway.app")
+# Reuses the same address the in-app "Feedback" link already sends to
+# (a real, working inbox) rather than inventing a placeholder address at
+# a domain ("elara.app") that isn't actually live yet — set
+# ELARA_PUBLISHER_EMAIL to split this into its own dedicated inbox later.
+PUBLISHER_EMAIL = os.environ.get("ELARA_PUBLISHER_EMAIL", "hello@uncoverroads.com")
 
 _CATEGORY_LABEL = {
     "news": "News", "event": "Event", "business": "Business",
@@ -48,6 +53,20 @@ def _pin_svg(width_px: int, color: str) -> str:
         f'style="width:{width_px}px;height:{width_px}px;color:{color};display:inline-block;vertical-align:middle;">'
         f'<path d="M12 2 C7 2 4 5.5 4 9.5 C4 15 12 22 12 22 C12 22 20 15 20 9.5 C20 5.5 17 2 12 2 Z"/>'
         f'<circle cx="12" cy="9.5" r="2.6"/></svg>'
+    )
+
+
+def _footer_html() -> str:
+    # This page — not the in-app drawer — is where a publisher actually
+    # lands (a shared link, a backlink check, a search of their own
+    # headline), so this is the one place a removal-request contact
+    # matters. Kept small and matter-of-fact, not a banner.
+    return (
+        '<div class="footer">'
+        'Elara surfaces local news with AI-generated summaries, always linked back to the original source.<br>'
+        'Publisher? Questions about your content, or a removal request:<br>'
+        f'<a href="mailto:{html.escape(PUBLISHER_EMAIL)}">{html.escape(PUBLISHER_EMAIL)}</a>'
+        '</div>'
     )
 
 
@@ -104,21 +123,39 @@ def _page_shell(body: str, title: str = "Elara", og_description: str = "", image
   .cta {{
     margin: 22px 22px 0; display: flex; align-items: center; justify-content: center; gap: 8px;
     background: var(--ink-strong); color: #fffdf8; border: none; border-radius: 999px;
-    font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 15px;
+    /* Fredoka's rounded display letterforms don't hold up for an
+       arbitrary-length domain string (e.g. "timesofindia.indiatimes.com")
+       — cramped, hard to read at the dots/joins. Plain IBM Plex Sans reads
+       cleanly at any domain length instead. */
+    font-family: 'IBM Plex Sans', sans-serif; font-weight: 600; font-size: 15px;
     padding: 14px 20px; box-shadow: 0 6px 18px rgba(122,74,42,0.35); cursor: pointer;
-    text-decoration: none; text-align: center;
+    text-decoration: none; text-align: center; overflow-wrap: break-word;
   }}
+  /* Secondary button now (outline pill, same family as the app's own
+     .invite-btn.copy treatment) instead of plain inline text — reads as a
+     clear second action under the primary "Read on X" button, not just a
+     line of text with an arrow appended. align-items:center (not
+     baseline) because the wordmark SVG has no real text baseline to align
+     to — that was the source of the previous misalignment. */
   .hook {{
-    margin: 24px 22px 0; text-align: center; cursor: pointer; text-decoration: none;
-    display: flex; align-items: baseline; justify-content: center; gap: 6px; flex-wrap: wrap;
+    margin: 18px 22px 0; cursor: pointer; text-decoration: none;
+    display: flex; align-items: center; justify-content: center; gap: 7px;
+    background: var(--card); border: 1.5px solid var(--pin-ink); border-radius: 999px;
+    padding: 12px 18px;
     font-family: 'IBM Plex Sans', sans-serif; font-weight: 500; font-size: 13.5px;
     color: var(--ink-body);
   }}
-  .hook::after {{ content: ' →'; color: var(--ink-strong); font-weight: 600; align-self: center; }}
+  .hook::after {{ content: '→'; color: var(--ink-strong); font-weight: 600; }}
   .tagline {{
-    margin-top: auto; padding: 18px 22px 28px; text-align: center;
+    padding: 18px 22px 0; text-align: center;
     font-size: 12px; color: var(--ink-body); line-height: 1.5;
   }}
+  .footer {{
+    margin-top: auto; padding: 16px 22px 26px; text-align: center;
+    border-top: 1px solid rgba(43,43,43,0.12);
+    font-size: 10.5px; line-height: 1.6; color: #a8987f;
+  }}
+  .footer a {{ color: #8a6a4e; text-decoration: underline; }}
 </style>
 </head>
 <body>
@@ -134,6 +171,7 @@ def render_share_page(item: dict | None, image_url: str | None = None) -> str:
   <p class="title" style="margin-top:60px;">This story isn't around anymore</p>
   <p class="body-text">It may have aged out of the feed. There's always something new on the map though.</p>
   <a class="cta" href="{html.escape(APP_URL)}">Open Elara</a>
+  {_footer_html()}
 '''
         return _page_shell(body, title="Elara")
 
@@ -151,8 +189,9 @@ def render_share_page(item: dict | None, image_url: str | None = None) -> str:
   <p class="title">{headline}</p>
   <p class="body-text">{subtitle}</p>
   <a class="cta" href="{html.escape(source_url)}" target="_blank" rel="noopener">Read on {html.escape(domain)}</a>
-  <a class="hook" href="{html.escape(APP_URL)}">Psst — there's more on {_wordmark_svg(58, "var(--ink-strong)")}</a>
+  <a class="hook" href="{html.escape(APP_URL)}"><span>Psst — there's more on</span>{_wordmark_svg(56, "var(--ink-strong)")}</a>
   <p class="tagline">No login. No noise. Just what's actually happening near you, live on a map.</p>
+  {_footer_html()}
 '''
 
     return _page_shell(
