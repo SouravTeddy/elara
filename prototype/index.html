@@ -267,7 +267,14 @@
      tickers. Multi-select, OR-match against a pin's topics; no selection
      shows everything. */
   .filter-row {
-    position: fixed; top: 56px; left: 0; right: 0; z-index: 5;
+    /* top was 56px — the points badge sits at top:16px with a 44px
+       footprint (bottom edge at 60px), so the row's own top edge was
+       overlapping the last few px of the badge's circle for its full
+       width, not just near the badge — whichever pill happened to sit
+       under the badge's x-range (e.g. "Tech" at a common phone width)
+       visually touched it. 68px clears the badge's bottom edge with an
+       8px gap, same spacing convention used elsewhere in this file. */
+    position: fixed; top: 68px; left: 0; right: 0; z-index: 5;
     display: flex; gap: 8px; padding: 0 16px;
     /* justify-content:center was tried here to avoid dead space on wide
        desktop windows, but on a real phone — where the 7 pills genuinely
