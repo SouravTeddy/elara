@@ -2341,6 +2341,11 @@ function requestNearMeLocation() {
           return;
         }
         const finish = () => {
+          // Registered before flyTo kicks off, so it fires once this exact
+          // move settles — map.getBounds() inside revealNearbyMatching
+          // needs the DESTINATION viewport, not whatever's still on screen
+          // mid-flight.
+          map.once('moveend', () => revealNearbyMatching(REVEAL_ON_NEAR_ME));
           map.flyTo({ center: [longitude, latitude], zoom: 15, duration: 1200, essential: true });
           placeStillPawMarker(longitude, latitude);
           pawLastTrackedPos = { lng: longitude, lat: latitude };
@@ -2378,7 +2383,10 @@ function requestNearMeLocation() {
       const matchedRow = document.querySelector(`.city-row[data-city="${matchedCity.id}"]`);
       if (matchedRow && !matchedRow.classList.contains('locked')) {
         const cityId = CITY_ID_FOR_NAME[matchedCity.id];
-        const finish = () => map.flyTo({ center: [longitude, latitude], zoom: 15, duration: 1200, essential: true });
+        const finish = () => {
+          map.once('moveend', () => revealNearbyMatching(REVEAL_ON_NEAR_ME));
+          map.flyTo({ center: [longitude, latitude], zoom: 15, duration: 1200, essential: true });
+        };
         if (activeCityId === cityId) {
           finish();
         } else {
@@ -3372,6 +3380,46 @@ function revealCount(n) {
   if (batch.length) setTimeout(considerArrowCandidates, 900);
 }
 
+// Near-me is the one place a plain revealCount(n) isn't good enough: its
+// whole point is "show me what's actually around me," so silently
+// stopping at n raw reveals — some of which buildPin's own applyTopicFilter
+// call may immediately hide if a topic filter is active — could leave the
+// user staring at what looks like an empty patch of map right where they
+// are, even though real matching events sit a little further back in the
+// queue. This keeps pulling (same viewport-first priority as
+// nextForViewport, so it favors whatever's closest first) until either
+// `target` pins are actually VISIBLE near the user — in viewport AND not
+// hidden by the active filter — or the queue itself runs dry, so a narrow
+// filter (or a genuinely quiet spot) still surfaces everything that
+// actually exists instead of stopping short at an arbitrary count.
+const REVEAL_ON_NEAR_ME = 6;
+// A defensive ceiling for future, much larger queues, not a real constraint
+// today — Bangalore's whole queue is ~190 items post-launch, so a low cap
+// here (e.g. 60) could exhaust the scan budget hunting for a narrow
+// filter's matches before reaching ones that exist later in the queue,
+// defeating the entire point of this function.
+const REVEAL_NEAR_ME_SCAN_CAP = 300;
+function revealNearbyMatching(target) {
+  const bounds = map.getBounds();
+  let visibleMatches = markers.filter(p =>
+    bounds.contains(p.marker.getLngLat()) && p.outer.style.display !== 'none'
+  ).length;
+  if (visibleMatches >= target || queue.length === 0) return;
+
+  const batch = [];
+  let scanned = 0;
+  while (visibleMatches < target && queue.length > 0 && scanned < REVEAL_NEAR_ME_SCAN_CAP) {
+    const item = nextForViewport();
+    const pin = buildPin(item, false); // buildPin already calls applyTopicFilter internally
+    markers.push(pin);
+    batch.push(pin);
+    scanned++;
+    if (pin.outer.style.display !== 'none') visibleMatches++;
+  }
+  batch.forEach(pin => setTimeout(() => resolveToActive(pin), 550 + Math.random() * 250));
+  if (batch.length) setTimeout(considerArrowCandidates, 900);
+}
+
 // Fetches one city's neighborhoods + feed and populates markers/queue —
 // reusable for both the very first load and every later switchToCity().
 // isInitial only controls the loading-screen handoff: that full-screen
@@ -3609,6 +3657,7 @@ map.on('load', () => {
     if (!STORED_HOME_CITY_NAME) showHomeCityPopup();
   });
 });
+
 </script>
 </body>
 </html>
