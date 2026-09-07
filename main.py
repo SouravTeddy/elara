@@ -176,7 +176,7 @@ MAX_POINT_EVENTS_PER_MINUTE = 20
 
 _KNOWN_EVENT_TYPES = {
     "session_start", "point_earned", "city_unlock", "feedback_click", "about_us_click",
-    "share_app_click", "share_news",
+    "share_app_click", "share_news", "city_switch",
 }
 
 SHARE_NEWS_POINTS = 10
@@ -200,20 +200,40 @@ class MigrateRequest(BaseModel):
     unlocked_count: int
 
 
+def _referral_credits_count(supabase, device_id: str) -> int:
+    """How many times this device has been credited as a REFERRER (not as
+    the one who got referred) — used so a device can notice "someone new
+    opened my invite link" on its next launch, since there's no real-time
+    push to tell it the moment that happens elsewhere."""
+    res = (
+        supabase.table("app_events")
+        .select("id", count="exact")
+        .eq("device_id", device_id)
+        .eq("event_type", "referral_credit")
+        .execute()
+    )
+    return res.count or 0
+
+
 @app.post("/migrate")
 def migrate_local_state(req: MigrateRequest) -> dict:
     """One-time import of a device's pre-existing localStorage points into
     the server record. Only works while the server has no row for this
     device yet — once it exists, this is a no-op, so calling it again can't
-    be used to reset/inflate a device's balance."""
+    be used to reset/inflate a device's balance. Also doubles as the
+    "check in on launch" call every device already makes, so this is where
+    referral_credits_count rides along too."""
     supabase = get_supabase_client()
     if supabase is None:
-        return {"status": "skipped", "points": req.points, "unlocked_count": req.unlocked_count}
+        return {"status": "skipped", "points": req.points, "unlocked_count": req.unlocked_count, "referral_credits_count": 0}
 
     existing = supabase.table("app_users").select("device_id").eq("device_id", req.device_id).execute()
     if existing.data:
         row = _get_user_row(supabase, req.device_id)
-        return {"status": "already_exists", "points": row["points"], "unlocked_count": row["unlocked_count"]}
+        return {
+            "status": "already_exists", "points": row["points"], "unlocked_count": row["unlocked_count"],
+            "referral_credits_count": _referral_credits_count(supabase, req.device_id),
+        }
 
     points = max(0, min(req.points, COST_LADDER[-1]))  # sanity-clamp an implausible pre-existing value
     unlocked_count = max(0, min(req.unlocked_count, len(COST_LADDER)))
@@ -223,7 +243,10 @@ def migrate_local_state(req: MigrateRequest) -> dict:
         "unlocked_count": unlocked_count,
         "last_seen": datetime.now(timezone.utc).isoformat(),
     }).execute()
-    return {"status": "ok", "points": points, "unlocked_count": unlocked_count}
+    return {
+        "status": "ok", "points": points, "unlocked_count": unlocked_count,
+        "referral_credits_count": _referral_credits_count(supabase, req.device_id),
+    }
 
 
 @app.get("/state")

@@ -284,6 +284,23 @@
   }
   .filter-row::-webkit-scrollbar { display: none; }
   .filter-row.hazy { opacity: 0.4; filter: blur(1.5px); pointer-events: none; }
+
+  /* "Someone opened your invite link" toast — same card language as
+     everywhere else (cream, ink border, Fredoka), positioned below the
+     filter row (JS-measured, same technique positionPeekBanner used) so
+     it never overlaps the chip or the pills regardless of screen width.
+     Auto-dismisses; tapping it early does too. */
+  .referral-toast {
+    position: fixed; left: 50%; z-index: 12;
+    transform: translateX(-50%) translateY(-8px);
+    background: #fffdf8; border: 1.5px solid var(--pin-ink); border-radius: 999px;
+    padding: 9px 16px; font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 13px;
+    color: #1c1c1c; box-shadow: 0 6px 18px rgba(90,60,30,0.22);
+    max-width: calc(100% - 32px); text-align: center;
+    opacity: 0; pointer-events: none; cursor: pointer;
+    transition: opacity 0.3s ease, transform 0.3s ease;
+  }
+  .referral-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
   .filter-pill {
     flex: none; display: flex; align-items: center; gap: 6px;
     padding: 7px 13px 7px 10px; border-radius: 999px; cursor: pointer; user-select: none;
@@ -931,6 +948,8 @@
   </div>
 </div>
 
+<div class="referral-toast" id="referralToast"><span id="referralToastText"></span></div>
+
 <div id="hamBtn"><span class="lottie-ham" id="hamAOpen"></span></div>
 
 <div id="drawer">
@@ -1130,7 +1149,13 @@ function track(eventType, metadata) {
     body: JSON.stringify({
       device_id: deviceId,
       event_type: eventType,
-      city: 'bangalore',
+      // Was hardcoded 'bangalore' for every event regardless of what's
+      // actually active — silently mislabeling city attribution on every
+      // single tracked event once city-switching existed. activeCityId
+      // defaults to 'bangalore' anyway before the first switch, so this
+      // is a strict improvement with no behavior change for anyone who's
+      // never switched.
+      city: activeCityId,
       metadata: metadata || {},
     }),
   }).then(r => r.json()).catch(() => null);
@@ -1695,6 +1720,39 @@ const REFERRAL_CREDITED_KEY = 'elara_referral_credited';
 
 renderCityLocks();
 
+// ---------------- "someone opened your invite link" toast ----------------
+// No real-time push exists (no service worker, no login to tie a push
+// subscription to) — this is the realistic version: /migrate already runs
+// on every single launch, so referral_credits_count rides along with it,
+// and a device notices "that number went up since I last checked" the
+// next time it opens the app, not the instant a friend actually uses the
+// link.
+const referralToastEl = document.getElementById('referralToast');
+const referralToastTextEl = document.getElementById('referralToastText');
+const REFERRAL_CREDITS_SEEN_KEY = 'elara_referral_credits_seen';
+let referralToastTimer = null;
+
+function positionReferralToast() {
+  const filterRect = filterRowEl.getBoundingClientRect();
+  referralToastEl.style.top = (filterRect.bottom + 10) + 'px';
+}
+
+function hideReferralToast() {
+  referralToastEl.classList.remove('show');
+  clearTimeout(referralToastTimer);
+}
+
+function showReferralToast(newCount) {
+  referralToastTextEl.textContent = newCount === 1
+    ? `Someone opened your invite link — +${REFERRAL_POINTS} pts!`
+    : `${newCount} people opened your invite link — +${REFERRAL_POINTS * newCount} pts!`;
+  positionReferralToast();
+  referralToastEl.classList.add('show');
+  clearTimeout(referralToastTimer);
+  referralToastTimer = setTimeout(hideReferralToast, 4500);
+}
+referralToastEl.addEventListener('click', hideReferralToast);
+
 // One-time import of whatever this device already had in localStorage
 // (from before the server became authoritative) into its app_users row —
 // /migrate only accepts these client-supplied numbers if the server has no
@@ -1718,6 +1776,13 @@ async function syncStateFromServer() {
   updatePointsDisplay();
   pointsBadgeEl.classList.toggle('ready', pointsReady);
   renderCityLocks();
+
+  if (typeof res.referral_credits_count === 'number') {
+    const seen = parseInt(localStorage.getItem(REFERRAL_CREDITS_SEEN_KEY) || '0', 10);
+    const newCount = res.referral_credits_count - seen;
+    localStorage.setItem(REFERRAL_CREDITS_SEEN_KEY, String(res.referral_credits_count));
+    if (newCount > 0) showReferralToast(newCount);
+  }
 }
 syncStateFromServer();
 
@@ -3200,8 +3265,10 @@ function resetNearMeForCitySwitch() {
 // the click event.
 async function switchToCity(cityId, cityName, row) {
   if (cityId === activeCityId) { setMenuOpen(false); return; }
+  const fromCityId = activeCityId; // captured before reassignment below
   activeCityId = cityId;
   activeCityName = cityName;
+  track('city_switch', { from: fromCityId }); // city: activeCityId (just set above) carries the destination
   cityChipLabelEl.textContent = cityName;
   row.querySelector('.city-name').prepend(cityCurrentMarkEl); // move the single "you're here" mark, not clone it
   applyCityGeometry(ALL_CITY_BOUNDS[cityId]);
