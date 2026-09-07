@@ -895,7 +895,7 @@
 
 <div id="map"></div>
 <div id="topbar">
-  <div class="chip" id="cityChip"><span class="chip-pin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 C7 2 4 5.5 4 9.5 C4 15 12 22 12 22 C12 22 20 15 20 9.5 C20 5.5 17 2 12 2 Z"/><circle cx="12" cy="9.5" r="2.6"/></svg></span>Bangalore</div>
+  <div class="chip" id="cityChip"><span class="chip-pin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 C7 2 4 5.5 4 9.5 C4 15 12 22 12 22 C12 22 20 15 20 9.5 C20 5.5 17 2 12 2 Z"/><circle cx="12" cy="9.5" r="2.6"/></svg></span><span id="cityChipLabel">Bangalore</span></div>
   <div class="peek-slot" id="peekSlot"><div class="peek-lottie" id="peekLottie"></div></div>
   <div class="peek-banner" id="peekBanner">I can sniff out what's near you — tap to allow location</div>
   <div class="points-badge" id="pointsBadge">
@@ -946,8 +946,8 @@
   <hr class="drawer-rule">
   <div class="section-lbl">Cities</div>
 
-  <div class="city-row">
-    <span class="city-name"><span class="city-current-mark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 C7 2 4 5.5 4 9.5 C4 15 12 22 12 22 C12 22 20 15 20 9.5 C20 5.5 17 2 12 2 Z"/><circle cx="12" cy="9.5" r="2.6"/></svg></span>Bangalore</span>
+  <div class="city-row" data-city="Bangalore">
+    <span class="city-name"><span class="city-current-mark" id="cityCurrentMark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 C7 2 4 5.5 4 9.5 C4 15 12 22 12 22 C12 22 20 15 20 9.5 C20 5.5 17 2 12 2 Z"/><circle cx="12" cy="9.5" r="2.6"/></svg></span>Bangalore</span>
   </div>
   <div class="city-row locked" data-city="Mumbai">
     <span class="city-name">Mumbai</span>
@@ -1223,6 +1223,16 @@ function getUnlockedCityIds() {
   try { return new Set(JSON.parse(localStorage.getItem(UNLOCKED_CITY_IDS_KEY) || '[]')); }
   catch { return new Set(); }
 }
+// Same data, but as the raw array (JS Sets preserve insertion order, and
+// so does the JSON array addUnlockedCityId writes) — needed wherever
+// UNLOCK ORDER matters, not just membership, e.g. reordering the drawer's
+// city list so newly-unlocked cities settle in under Bangalore in the
+// order they were unlocked, not whatever order they happen to sit in the
+// static markup.
+function getUnlockedCityIdsOrdered() {
+  try { return JSON.parse(localStorage.getItem(UNLOCKED_CITY_IDS_KEY) || '[]'); }
+  catch { return []; }
+}
 function addUnlockedCityId(cityName) {
   const ids = getUnlockedCityIds();
   ids.add(cityName);
@@ -1404,16 +1414,51 @@ ptsCtaEl.addEventListener('click', (e) => {
 const tapCatcherEl = document.getElementById('drawerTapCatcher');
 let expandedBadge = null;
 
+// Moves an unlocked row to sit right under Bangalore (and under any city
+// unlocked before it) — the drawer's unlocked-cities block grows downward
+// in the order things were actually unlocked, with the remaining locked
+// rows staying below that. animate=false for the page-load restore (the
+// page is still assembling, nothing to visually settle into place yet);
+// animate=true for a live unlock, sliding the row into position via FLIP
+// (record position, move it, animate the visual delta back to zero) once
+// the badge's own unlock-pop has already played.
+function reorderUnlockedRow(row, animate) {
+  const container = row.parentElement;
+  const siblings = [...container.querySelectorAll('.city-row')];
+  let insertAfter = siblings[0]; // Bangalore's row is always first and never moves
+  for (const sib of siblings) {
+    if (sib !== row && !sib.classList.contains('locked')) insertAfter = sib;
+  }
+  if (insertAfter === row || insertAfter.nextElementSibling === row) return; // already in place
+
+  if (!animate) {
+    insertAfter.after(row);
+    return;
+  }
+  const first = row.getBoundingClientRect();
+  insertAfter.after(row);
+  const last = row.getBoundingClientRect();
+  const deltaY = first.top - last.top;
+  if (deltaY === 0) return;
+  row.animate([
+    { transform: `translateY(${deltaY}px)` },
+    { transform: 'translateY(0)' },
+  ], { duration: 420, easing: 'cubic-bezier(.3,.9,.4,1)' });
+}
+
 function renderCityLocks() {
   // Restore rows unlocked in an earlier session — the DOM starts every
   // city marked locked, so without this a reload would forget an unlock
-  // that already happened.
-  const unlockedIds = getUnlockedCityIds();
-  document.querySelectorAll('.city-row.locked').forEach(row => {
-    if (!unlockedIds.has(row.dataset.city)) return;
+  // that already happened. Walked in unlock ORDER (not DOM order) so the
+  // reorder below settles each row into the same sequence it was
+  // actually unlocked in, not the drawer's fixed Mumbai/Delhi/... order.
+  getUnlockedCityIdsOrdered().forEach(cityName => {
+    const row = document.querySelector(`.city-row[data-city="${cityName}"]`);
+    if (!row || !row.classList.contains('locked')) return;
     row.classList.remove('locked');
     const badge = row.querySelector('.city-cost-badge');
     if (badge) badge.remove();
+    reorderUnlockedRow(row, false);
   });
 
   const remaining = Math.max(0, NEXT_UNLOCK_COST - points);
@@ -1507,7 +1552,8 @@ async function commitUnlock(badge) {
   badge.querySelector('.badge-text').textContent = 'Unlocked!';
   addUnlockedCityId(unlockedCity);
   const anim = playBadgeUnlockPop(badge);
-  anim.finished.then(() => badge.remove()).catch(() => badge.remove());
+  const settleRow = () => { badge.remove(); reorderUnlockedRow(row, true); };
+  anim.finished.then(settleRow).catch(settleRow);
 
   points = res.points;
   unlockedCount = Math.min(res.unlocked_count, COST_LADDER.length - 1);
@@ -2052,32 +2098,49 @@ function requestNearMeLocation() {
 
       const { latitude, longitude } = position.coords;
 
-      // Inside Bangalore's own live buffer (the same ellipse the pan
-      // boundary uses) — recenter as normal, same as always.
-      const dxKm = (longitude - CITY_CENTER_LON) * KM_PER_DEG_LON;
-      const dyKm = (latitude - CITY_CENTER_LAT) * KM_PER_DEG_LAT;
-      const inBangaloreBuffer = (dxKm / PAN_RADIUS_LON_KM) ** 2 + (dyKm / PAN_RADIUS_LAT_KM) ** 2 <= 1;
-      if (inBangaloreBuffer) {
-        map.flyTo({ center: [longitude, latitude], zoom: 15, duration: 1200, essential: true });
-        placeStillPawMarker(longitude, latitude);
-        pawLastTrackedPos = { lng: longitude, lat: latitude };
-        startPawLocationWatch();
+      // Independent of whichever city happens to be actively browsed right
+      // now (switchToCity mutates CITY_BOUNDS/CITY_CENTER_* to match that,
+      // not the user's real position) — near-me is about where the user
+      // actually IS. Bangalore is the only city with real pin data today,
+      // so that's what "reached" means here regardless of what's on screen.
+      if (isInsideCityBuffer(latitude, longitude, ALL_CITY_BOUNDS.bangalore)) {
+        const finish = () => {
+          map.flyTo({ center: [longitude, latitude], zoom: 15, duration: 1200, essential: true });
+          placeStillPawMarker(longitude, latitude);
+          pawLastTrackedPos = { lng: longitude, lat: latitude };
+          startPawLocationWatch();
+        };
+        if (activeCityId === 'bangalore') {
+          finish();
+        } else {
+          // Physically in Bangalore but browsing a different city — switch
+          // back to Bangalore first (real data lives there), then recenter
+          // on the exact position once that's done.
+          const bangaloreRow = document.querySelector('.city-row[data-city="Bangalore"]');
+          switchToCity('bangalore', 'Bangalore', bangaloreRow).then(finish);
+        }
         return;
       }
 
-      // Outside Bangalore — figure out which message fits. A known metro
-      // that's already unlocked has no real pin data or city-switching
-      // wired up yet (only Bangalore does), so for now it falls back to
-      // the same plain recenter everyone gets; a still-locked one gets the
-      // "unlock to see nearby events" card; anywhere else gets "haven't
-      // reached you yet."
+      // Outside Bangalore — figure out which message fits. A still-locked
+      // city gets the "unlock to see nearby events" card; an unlocked one
+      // switches the active view there (though there's no real pin data
+      // for any of them yet — see the crawler-scheduling note elsewhere);
+      // anywhere else gets "haven't reached you yet."
       const matchedCity = findMatchingCityRegion(latitude, longitude);
       if (!matchedCity) {
         showUnreachedCityMessage();
         return;
       }
       if (getUnlockedCityIds().has(matchedCity.id)) {
-        map.flyTo({ center: [longitude, latitude], zoom: 15, duration: 1200, essential: true });
+        const cityId = CITY_ID_FOR_NAME[matchedCity.id];
+        const finish = () => map.flyTo({ center: [longitude, latitude], zoom: 15, duration: 1200, essential: true });
+        if (activeCityId === cityId) {
+          finish();
+        } else {
+          const row = document.querySelector(`.city-row[data-city="${matchedCity.id}"]`);
+          switchToCity(cityId, matchedCity.id, row).then(finish);
+        }
         return;
       }
       showLockedCityMessage(matchedCity.id);
@@ -2425,23 +2488,68 @@ let arrowTarget = null;
 let lastArrowAngleDeg = null;
 const ZOOMED_IN_THRESHOLD = 13; // arrow only shows above this zoom
 
-// Bangalore's real urban extent, used only for citywide (neighborhood=null)
-// items — these must NOT jitter tightly around one center point, or every
-// unmatched item (58% of real data) piles into a single tiny cluster.
-const CITY_BOUNDS = { latMin: 12.86, latMax: 13.08, lonMin: 77.50, lonMax: 77.72 };
+// Each city's real urban extent, used both for citywide (neighborhood=null)
+// pin jitter (these must NOT cluster around one center point, or every
+// unmatched item piles into a single tiny spot) and for the near-me
+// "which live-zone am I in" ellipse. Computed from each city's own
+// neighborhood seed data (city/seed/{id}.json — min/max lat/lon across
+// all 16 neighborhoods), same relationship Bangalore's own hand-picked
+// box already had to its neighborhoods, just reproduced algorithmically
+// for the other 6 so a real box exists for each without hand-tuning seven
+// of them individually.
+const ALL_CITY_BOUNDS = {
+  bangalore: { latMin: 12.8452, latMax: 13.1005, lonMin: 77.5529, lonMax: 77.7500 },
+  mumbai:    { latMin: 18.9067, latMax: 19.2307, lonMin: 72.8147, lonMax: 73.0297 },
+  delhi:     { latMin: 28.5200, latMax: 28.7495, lonMin: 77.0460, lonMax: 77.2955 },
+  chennai:   { latMin: 12.8956, latMax: 13.1121, lonMin: 80.1000, lonMax: 80.2669 },
+  hyderabad: { latMin: 17.3467, latMax: 17.4966, lonMin: 78.3489, lonMax: 78.5591 },
+  pune:      { latMin: 18.4576, latMax: 18.6298, lonMin: 73.7389, lonMax: 73.9430 },
+  kolkata:   { latMin: 22.4989, latMax: 22.6420, lonMin: 88.2636, lonMax: 88.4708 },
+};
+// Matches the drawer's .city-row[data-city] values (and requestNearMeLocation's
+// CITY_REGIONS ids) to the lowercase ids the API and ALL_CITY_BOUNDS use.
+const CITY_ID_FOR_NAME = {
+  Bangalore: 'bangalore', Mumbai: 'mumbai', Delhi: 'delhi', Chennai: 'chennai',
+  Hyderabad: 'hyderabad', Pune: 'pune', Kolkata: 'kolkata',
+};
 
-// Keeps the user inside the one city this map represents — padded a bit
-// wider than CITY_BOUNDS (which is just the pin-jitter zone) — this
-// ellipse geometry no longer clamps panning (see below), but is still
-// used by requestNearMeLocation() to tell whether a GPS fix falls inside
-// Bangalore's "live" zone versus a locked/unreached city.
-const CITY_CENTER_LAT = (CITY_BOUNDS.latMin + CITY_BOUNDS.latMax) / 2;
-const CITY_CENTER_LON = (CITY_BOUNDS.lonMin + CITY_BOUNDS.lonMax) / 2;
-const KM_PER_DEG_LAT = 111;
-const KM_PER_DEG_LON = 111 * Math.cos(CITY_CENTER_LAT * Math.PI / 180);
-const PAN_BUFFER_KM = 9.5; // how far past the city zone still counts as "in Bangalore" for near-me
-const PAN_RADIUS_LAT_KM = (CITY_BOUNDS.latMax - CITY_BOUNDS.latMin) / 2 * KM_PER_DEG_LAT + PAN_BUFFER_KM;
-const PAN_RADIUS_LON_KM = (CITY_BOUNDS.lonMax - CITY_BOUNDS.lonMin) / 2 * KM_PER_DEG_LON + PAN_BUFFER_KM;
+const CITY_BOUNDS = { ...ALL_CITY_BOUNDS.bangalore };
+let CITY_CENTER_LAT, CITY_CENTER_LON, KM_PER_DEG_LAT, KM_PER_DEG_LON, PAN_RADIUS_LAT_KM, PAN_RADIUS_LON_KM;
+const PAN_BUFFER_KM = 9.5; // how far past the city zone still counts as "in this city" for near-me
+
+// Recomputes every geometry value that depends on the active city's
+// bounds — called once at startup (Bangalore) and again on every
+// switchToCity(). CITY_BOUNDS itself is mutated in place (never
+// reassigned) so jitteredLatLng's live reference to it stays correct
+// without needing its own update.
+function applyCityGeometry(bounds) {
+  Object.assign(CITY_BOUNDS, bounds);
+  CITY_CENTER_LAT = (CITY_BOUNDS.latMin + CITY_BOUNDS.latMax) / 2;
+  CITY_CENTER_LON = (CITY_BOUNDS.lonMin + CITY_BOUNDS.lonMax) / 2;
+  KM_PER_DEG_LAT = 111;
+  KM_PER_DEG_LON = 111 * Math.cos(CITY_CENTER_LAT * Math.PI / 180);
+  PAN_RADIUS_LAT_KM = (CITY_BOUNDS.latMax - CITY_BOUNDS.latMin) / 2 * KM_PER_DEG_LAT + PAN_BUFFER_KM;
+  PAN_RADIUS_LON_KM = (CITY_BOUNDS.lonMax - CITY_BOUNDS.lonMin) / 2 * KM_PER_DEG_LON + PAN_BUFFER_KM;
+}
+applyCityGeometry(ALL_CITY_BOUNDS.bangalore);
+
+// Standalone version of the same ellipse math, for callers that need to
+// test a fixed city's bounds (e.g. "is this GPS fix in Bangalore")
+// regardless of which city applyCityGeometry currently has active —
+// computed fresh per call rather than relying on the mutable CITY_BOUNDS/
+// CITY_CENTER_*/PAN_RADIUS_* globals, which track whatever's being
+// actively browsed, not any one fixed city.
+function isInsideCityBuffer(lat, lon, bounds) {
+  const centerLat = (bounds.latMin + bounds.latMax) / 2;
+  const centerLon = (bounds.lonMin + bounds.lonMax) / 2;
+  const kmPerDegLat = 111;
+  const kmPerDegLon = 111 * Math.cos(centerLat * Math.PI / 180);
+  const radiusLatKm = (bounds.latMax - bounds.latMin) / 2 * kmPerDegLat + PAN_BUFFER_KM;
+  const radiusLonKm = (bounds.lonMax - bounds.lonMin) / 2 * kmPerDegLon + PAN_BUFFER_KM;
+  const dxKm = (lon - centerLon) * kmPerDegLon;
+  const dyKm = (lat - centerLat) * kmPerDegLat;
+  return (dxKm / radiusLonKm) ** 2 + (dyKm / radiusLatKm) ** 2 <= 1;
+}
 
 // No more maxBounds / ease-back-onto-the-ellipse — panning is unrestricted
 // now. A fixed-radius wall always fails someone who genuinely lives near
@@ -3002,11 +3110,16 @@ function revealCount(n) {
   if (batch.length) setTimeout(considerArrowCandidates, 900);
 }
 
-async function load() {
+// Fetches one city's neighborhoods + feed and populates markers/queue —
+// reusable for both the very first load and every later switchToCity().
+// isInitial only controls the loading-screen handoff: that full-screen
+// cover only exists for app startup, a later city switch has no
+// equivalent overlay to hide.
+async function loadCityData(cityId, isInitial) {
   try {
     const [nbRes, feedRes] = await Promise.all([
-      fetch(`${API}/city/bangalore/neighborhoods`).then(r => r.json()),
-      fetch(`${API}/city-feed?city=bangalore`).then(r => r.json()),
+      fetch(`${API}/city/${cityId}/neighborhoods`).then(r => r.json()),
+      fetch(`${API}/city-feed?city=${cityId}`).then(r => r.json()),
     ]);
     neighborhoods = nbRes;
     const allEvents = feedRes.sort(() => Math.random() - 0.5);
@@ -3019,16 +3132,28 @@ async function load() {
     const initialCount = Math.min(INITIAL_COUNT, allEvents.length);
     queue = allEvents.slice(initialCount);
     markers = allEvents.slice(0, initialCount).map(item => buildPin(item, true));
-    scheduleReveal();
   } finally {
-    // Always hide the loading screen, even if the fetch failed (backend
-    // down, offline) — leaving it stuck forever is worse than revealing an
-    // empty/erroring map underneath.
-    hideLoadingScreen();
+    if (isInitial) {
+      // Always hide the loading screen, even if the fetch failed (backend
+      // down, offline) — leaving it stuck forever is worse than revealing
+      // an empty/erroring map underneath.
+      hideLoadingScreen();
+    }
   }
 }
 
-function scheduleReveal() {
+function clearCityPins() {
+  markers.forEach(pin => pin.marker.remove());
+  markers = [];
+  queue = [];
+}
+
+// initReveal's listeners are global map-level hooks, not per-city state —
+// registering them again on every switchToCity would stack duplicate
+// 'moveend' handlers (each firing its own revealCount, compounding every
+// switch), so this runs exactly once, at startup, regardless of how many
+// times the active city changes afterward.
+function initReveal() {
   // A pin tap only opens the sheet and dismisses the arrow — the reveal
   // itself is deferred to closeSheet()/the source-return handler, so new
   // pins don't start popping in behind the sheet while it's still open.
@@ -3048,13 +3173,78 @@ function scheduleReveal() {
   });
 }
 
-// Staying inside the city is now handled by maxBounds (set right after
-// CITY_BOUNDS above) instead of a timer that measured distance-from-center
-// and flew back after the fact — see the comment there for why.
+// ---------------- switching the active city ----------------
+let activeCityId = 'bangalore';
+let activeCityName = 'Bangalore';
+const cityChipLabelEl = document.getElementById('cityChipLabel');
+const cityCurrentMarkEl = document.getElementById('cityCurrentMark');
+
+// Near-me is inherently tied to "which city am I browsing," not just real
+// GPS position — switching cities from the drawer doesn't mean the user
+// physically traveled there, so the old watch would otherwise keep firing
+// with real-world coordinates that make no sense superimposed on the newly
+// active city's map. Simplest correct behavior: near-me just turns off on
+// a switch: the user re-grants it (tap the chip) if they want it for
+// wherever they've switched to.
+function resetNearMeForCitySwitch() {
+  if (pawWatchId !== null) { navigator.geolocation.clearWatch(pawWatchId); pawWatchId = null; }
+  clearTimeout(pawStopSettleTimer);
+  pawLastTrackedPos = null;
+  hideStillPawMarker();
+  pawLiveStamps.slice().forEach(removePawStamp);
+  popOutRecenter();
+}
+
+// `row` is the drawer's own .city-row element that was tapped — reused
+// directly rather than re-querying, since the caller already has it from
+// the click event.
+async function switchToCity(cityId, cityName, row) {
+  if (cityId === activeCityId) { setMenuOpen(false); return; }
+  activeCityId = cityId;
+  activeCityName = cityName;
+  cityChipLabelEl.textContent = cityName;
+  row.querySelector('.city-name').prepend(cityCurrentMarkEl); // move the single "you're here" mark, not clone it
+  applyCityGeometry(ALL_CITY_BOUNDS[cityId]);
+  resetNearMeForCitySwitch();
+  if (backdropEl.classList.contains('open')) closeSheet();
+  dismissArrow();
+  clearCityPins();
+  map.flyTo({ center: [CITY_CENTER_LON, CITY_CENTER_LAT], zoom: 12, duration: 1800, essential: true });
+  await loadCityData(cityId, false);
+  setMenuOpen(false);
+}
+
+// Every non-locked row (Bangalore, plus whatever's been unlocked) switches
+// to that city on tap. Locked rows are deliberately excluded — their own
+// .city-cost-badge already owns the unlock interaction, and a bare tap
+// anywhere else on a locked row has never done anything, which stays true.
+// Quick scale-dip tap feedback — fires immediately on tap regardless of
+// how long the city-switch fetch takes, same instant-feedback-then-async
+// pattern as everywhere else in this file (e.g. playBadgeBump).
+function playCityRowTap(row) {
+  row.animate([
+    { transform: 'scale(1)' },
+    { transform: 'scale(0.97)', offset: 0.4 },
+    { transform: 'scale(1)' },
+  ], { duration: 220, easing: 'ease-out' });
+}
+
+document.querySelectorAll('.city-row').forEach(row => {
+  row.addEventListener('click', (e) => {
+    if (row.classList.contains('locked')) return;
+    e.stopPropagation();
+    playCityRowTap(row);
+    const cityName = row.dataset.city;
+    switchToCity(CITY_ID_FOR_NAME[cityName], cityName, row);
+  });
+});
 
 map.on('zoom', () => { markers.forEach(pin => pin.applyScale()); updateArrow(); });
 
-map.on('load', load);
+map.on('load', () => {
+  initReveal();
+  loadCityData('bangalore', true);
+});
 </script>
 </body>
 </html>
