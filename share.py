@@ -96,7 +96,7 @@ def _page_shell(body: str, title: str = "Elara", og_description: str = "", image
 <meta name="viewport" content="width=device-width, initial-scale=1">
 {og_tags}
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Fredoka:wght@600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&family=Fredoka:wght@600;700&display=swap" rel="stylesheet">
 <style>
   :root {{
     --bg: #f5ebe0; --ink: #4a3222; --ink-strong: #7a4a2a; --ink-body: #8a6a4e;
@@ -123,13 +123,27 @@ def _page_shell(body: str, title: str = "Elara", og_description: str = "", image
   .cta {{
     margin: 22px 22px 0; display: flex; align-items: center; justify-content: center; gap: 8px;
     background: var(--ink-strong); color: #fffdf8; border: none; border-radius: 999px;
-    /* Fredoka's rounded display letterforms don't hold up for an
-       arbitrary-length domain string (e.g. "timesofindia.indiatimes.com")
-       — cramped, hard to read at the dots/joins. Plain IBM Plex Sans reads
-       cleanly at any domain length instead. */
-    font-family: 'IBM Plex Sans', sans-serif; font-weight: 600; font-size: 15px;
+    /* The button label is now a fixed short phrase ("Read Full Story"),
+       never an arbitrary-length domain — swapping the font-family away
+       from Fredoka was a band-aid for cramming a long domain string into
+       a display font; removing the domain from the button entirely (see
+       .cta-source below) fixes the actual problem, so this goes back to
+       Fredoka, matching every other button in the app. */
+    font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 15px;
     padding: 14px 20px; box-shadow: 0 6px 18px rgba(122,74,42,0.35); cursor: pointer;
-    text-decoration: none; text-align: center; overflow-wrap: break-word;
+    text-decoration: none; text-align: center;
+  }}
+  /* The domain lives here instead — small, muted, plain mono, same
+     "Source:" convention the in-app news card stamp uses. No length
+     constraints to fight since it's not inside a punchy button anymore. */
+  .cta-source {{
+    margin: 8px 22px 0; text-align: center;
+    /* Explicit 400 — without it this defaulted to "normal," but only
+       500/600 were ever loaded for this font, so the browser silently
+       substituted the nearest weight it had (500, medium), rendering
+       heavier than intended for a small caption. 400 is now actually
+       loaded (see the font link above) so this gets a true regular. */
+    font-family: 'IBM Plex Mono', monospace; font-weight: 400; font-size: 12px; color: var(--ink-body);
   }}
   /* Secondary button now (outline pill, same family as the app's own
      .invite-btn.copy treatment) instead of plain inline text — reads as a
@@ -188,7 +202,8 @@ def render_share_page(item: dict | None, image_url: str | None = None) -> str:
   <span class="tag">{html.escape(tag)}</span>
   <p class="title">{headline}</p>
   <p class="body-text">{subtitle}</p>
-  <a class="cta" href="{html.escape(source_url)}" target="_blank" rel="noopener">Read on {html.escape(domain)}</a>
+  <a class="cta" href="{html.escape(source_url)}" target="_blank" rel="noopener">Read Full Story</a>
+  <p class="cta-source">on {html.escape(domain)}</p>
   <a class="hook" href="{html.escape(APP_URL)}"><span>Psst — there's more on</span>{_wordmark_svg(56, "var(--ink-strong)")}</a>
   <p class="tagline">No login. No noise. Just what's actually happening near you, live on a map.</p>
   {_footer_html()}
