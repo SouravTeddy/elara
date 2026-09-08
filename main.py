@@ -93,11 +93,21 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
-# Dev-only: wide open for local prototyping. Tighten to the real frontend
-# origin before this ever goes to production.
+# Locked to the real frontend's Vercel project — its production domain,
+# its two stable account/branch aliases, plus a regex covering every
+# per-branch/PR preview URL Vercel generates for this same project (they
+# all share the "-souravbis93-9101s-projects.vercel.app" suffix). Local
+# dev never needs an entry here: prototype/index.html's own API constant
+# already routes a localhost/LAN frontend to a local backend on :8000,
+# never to this deployed one — see the `_isLocalHost` check there.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=[
+        "https://elara-eosin.vercel.app",
+        "https://elara-souravbis93-9101s-projects.vercel.app",
+        "https://elara-git-main-souravbis93-9101s-projects.vercel.app",
+    ],
+    allow_origin_regex=r"https://elara-[a-z0-9]+-souravbis93-9101s-projects\.vercel\.app",
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
