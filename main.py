@@ -1,6 +1,7 @@
 from __future__ import annotations
 import logging
 import os
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 import anthropic
@@ -21,15 +22,6 @@ load_dotenv()
 
 logger = logging.getLogger(__name__)
 
-app = FastAPI()
-# Dev-only: wide open for local prototyping. Tighten to the real frontend
-# origin before this ever goes to production.
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_methods=["GET", "POST"],
-    allow_headers=["*"],
-)
 _scheduler = BackgroundScheduler()
 
 # Bangalore is the flagship city with real usage — crawled every 4 hours
@@ -50,19 +42,21 @@ _DAILY_MONITORED_CITIES = [
 ]
 
 
-@app.on_event("startup")
-def start_crawl_scheduler() -> None:
+@asynccontextmanager
+async def lifespan(app: FastAPI):
     # Kill switch for local testing — set CRAWLER_ENABLED=false in .env to
     # skip scheduling entirely (no immediate first-run crawl on startup),
     # and work against whatever's already cached in Supabase instead.
     if os.environ.get("CRAWLER_ENABLED", "true").lower() == "false":
         logger.info("CRAWLER_ENABLED=false — crawl scheduler not started")
+        yield
         return
 
     serper_api_key = os.environ.get("SERPER_API_KEY", "")
     anthropic_api_key = os.environ.get("ANTHROPIC_API_KEY", "")
     if not serper_api_key or not anthropic_api_key:
-        return  # local/dev without keys — skip scheduling, don't crash
+        yield  # local/dev without keys — skip scheduling, don't crash
+        return
 
     supabase_client = get_supabase_client()
     if supabase_client is None:
@@ -91,6 +85,22 @@ def start_crawl_scheduler() -> None:
     )
     if not _scheduler.running:
         _scheduler.start()
+
+    yield
+
+    if _scheduler.running:
+        _scheduler.shutdown(wait=False)
+
+
+app = FastAPI(lifespan=lifespan)
+# Dev-only: wide open for local prototyping. Tighten to the real frontend
+# origin before this ever goes to production.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET", "POST"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/health")
