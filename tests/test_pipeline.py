@@ -34,11 +34,11 @@ def test_run_crawl_cycle_writes_news_and_event_rows(
     mock_extract_news.return_value = ExtractedNewsItem(
         category="protest", neighborhood="Lalbagh", headline="Rally at Lalbagh",
         subtitle="Citizens protest.", confidence="high", source_language="English",
-        event_time=None,
+        event_time=None, topics=[],
     )
     mock_extract_events.return_value = [
         ExtractedEvent(headline="Music Night", subtitle="At a venue.",
-                        neighborhood="Lalbagh", confidence="high")
+                        neighborhood="Lalbagh", confidence="high", topics=[])
     ]
 
     mock_supabase = MagicMock()
@@ -137,7 +137,7 @@ def test_run_crawl_cycle_handles_no_supabase_client(
     mock_extract_news.return_value = ExtractedNewsItem(
         category="protest", neighborhood="Lalbagh", headline="Rally at Lalbagh",
         subtitle="Citizens protest.", confidence="high", source_language="English",
-        event_time=None,
+        event_time=None, topics=[],
     )
 
     summary = run_crawl_cycle(
@@ -199,6 +199,7 @@ def test_run_crawl_cycle_writes_none_for_malformed_event_time(
         category="protest", neighborhood="Lalbagh", headline="Rally at Lalbagh",
         subtitle="Citizens protest.", confidence="high", source_language="English",
         event_time="tomorrow evening",  # malformed, not ISO 8601
+        topics=[],
     )
 
     mock_supabase = MagicMock()
@@ -250,7 +251,7 @@ def test_run_crawl_cycle_continues_after_search_failure(
     mock_extract_news.return_value = ExtractedNewsItem(
         category="traffic", neighborhood="Lalbagh", headline="Traffic jam",
         subtitle="Bad traffic.", confidence="high", source_language="English",
-        event_time=None,
+        event_time=None, topics=[],
     )
 
     summary = run_crawl_cycle(
@@ -296,7 +297,7 @@ def test_run_crawl_cycle_continues_after_write_failure(
     mock_extract_news.return_value = ExtractedNewsItem(
         category="protest", neighborhood="Lalbagh", headline="Rally",
         subtitle="Citizens protest.", confidence="high", source_language="English",
-        event_time=None,
+        event_time=None, topics=[],
     )
 
     mock_supabase = MagicMock()

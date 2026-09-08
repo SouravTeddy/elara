@@ -22,7 +22,7 @@ def test_extract_events_list_parses_multiple_events():
         '"neighborhood": "JP Nagar", "confidence": "high"}]'
     )
 
-    results = extract_events_list("Listing page text with two events.", NEIGHBORHOODS, client)
+    results = extract_events_list("Listing page text with two events.", NEIGHBORHOODS, client, "Bangalore")
 
     assert len(results) == 2
     assert results[0] == ExtractedEvent(
@@ -30,6 +30,7 @@ def test_extract_events_list_parses_multiple_events():
         subtitle="Workshop at Koramangala, Aug 29",
         neighborhood="Koramangala",
         confidence="high",
+        topics=[],
     )
     assert results[1].headline == "Golden Ace Shooting Academy"
 
@@ -37,7 +38,7 @@ def test_extract_events_list_parses_multiple_events():
 def test_extract_events_list_empty_array_for_non_listing_page():
     client = _mock_client("[]")
 
-    results = extract_events_list("Generic homepage text with no distinct events.", NEIGHBORHOODS, client)
+    results = extract_events_list("Generic homepage text with no distinct events.", NEIGHBORHOODS, client, "Bangalore")
 
     assert results == []
 
@@ -45,7 +46,7 @@ def test_extract_events_list_empty_array_for_non_listing_page():
 def test_extract_events_list_returns_empty_on_invalid_json():
     client = _mock_client("not json")
 
-    results = extract_events_list("Some page.", NEIGHBORHOODS, client)
+    results = extract_events_list("Some page.", NEIGHBORHOODS, client, "Bangalore")
 
     assert results == []
 
@@ -54,6 +55,6 @@ def test_extract_events_list_returns_empty_on_api_error():
     client = MagicMock()
     client.messages.create.side_effect = Exception("API down")
 
-    results = extract_events_list("Some page.", NEIGHBORHOODS, client)
+    results = extract_events_list("Some page.", NEIGHBORHOODS, client, "Bangalore")
 
     assert results == []
