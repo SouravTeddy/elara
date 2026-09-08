@@ -93,16 +93,19 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
-# Locked to the real frontend's Vercel project — its production domain,
-# its two stable account/branch aliases, plus a regex covering every
-# per-branch/PR preview URL Vercel generates for this same project (they
-# all share the "-souravbis93-9101s-projects.vercel.app" suffix). Local
-# dev never needs an entry here: prototype/index.html's own API constant
-# already routes a localhost/LAN frontend to a local backend on :8000,
-# never to this deployed one — see the `_isLocalHost` check there.
+# Locked to the real frontend: elara.uncoverroads.com (the real domain,
+# confirmed resolving), the Vercel project's original production domain
+# and its two stable account/branch aliases (kept as fallback — Vercel
+# still serves them even now that the custom domain is primary), plus a
+# regex covering every per-branch/PR preview URL Vercel generates for this
+# same project (they all share the "-souravbis93-9101s-projects.vercel.app"
+# suffix). Local dev never needs an entry here: prototype/index.html's own
+# API constant already routes a localhost/LAN frontend to a local backend
+# on :8000, never to this deployed one — see the `_isLocalHost` check there.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
+        "https://elara.uncoverroads.com",
         "https://elara-eosin.vercel.app",
         "https://elara-souravbis93-9101s-projects.vercel.app",
         "https://elara-git-main-souravbis93-9101s-projects.vercel.app",
