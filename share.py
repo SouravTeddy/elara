@@ -163,8 +163,12 @@ def _page_shell(body: str, title: str = "Elara", og_description: str = "", image
     padding: 18px 22px 0; text-align: center;
     font-size: 12px; color: var(--ink-body); line-height: 1.5;
   }}
+  /* No longer margin-top:auto/pinned to the flex-bottom — on a longer
+     headline+subtitle that pushed this below the fold, needing a scroll
+     to ever see the publisher-contact line. Now sits right after the CTA
+     instead, inside the same first screenful on any real device. */
   .footer {{
-    margin-top: auto; padding: 16px 22px 26px; text-align: center;
+    margin: 18px 22px 0; padding: 14px 0 0; text-align: center;
     border-top: 1px solid rgba(43,43,43,0.12);
     font-size: 10.5px; line-height: 1.6; color: #a8987f;
   }}
@@ -203,9 +207,9 @@ def render_share_page(item: dict | None, image_url: str | None = None) -> str:
   <p class="body-text">{subtitle}</p>
   <a class="cta" href="{html.escape(source_url)}" target="_blank" rel="noopener">Read Full Story</a>
   <p class="cta-source">on {html.escape(domain)}</p>
+  {_footer_html()}
   <a class="hook" href="{html.escape(APP_URL)}"><span>Psst — there's more on</span>{_wordmark_svg(56, "var(--ink-strong)")}</a>
   <p class="tagline">No login. No noise. Just what's actually happening near you, live on a map.</p>
-  {_footer_html()}
 '''
 
     return _page_shell(

@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/s/:id/image.png", "destination": "https://elara-production-9688.up.railway.app/s/:id/image.png" },
+    { "source": "/s/:id", "destination": "https://elara-production-9688.up.railway.app/s/:id" }
+  ]
+}

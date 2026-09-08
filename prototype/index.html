@@ -3327,7 +3327,12 @@ function awardShareBonus(origin, storyId) {
 
 sheetShareEl.addEventListener('click', async () => {
   if (!currentSheetItem) return;
-  const shareUrl = `${API}/s/${currentSheetItem.id}`;
+  // In production this hits the frontend's own domain, which Vercel
+  // transparently rewrites (see prototype/vercel.json) to the Railway
+  // backend's real /s/ route — a shared link reads as elara-eosin.vercel.app,
+  // never the raw Railway URL. Local dev has no such rewrite, so it still
+  // goes straight to the local/deployed API directly there.
+  const shareUrl = _isLocalHost ? `${API}/s/${currentSheetItem.id}` : `${location.origin}/s/${currentSheetItem.id}`;
   const r = sheetShareEl.getBoundingClientRect();
   awardShareBonus({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, currentSheetItem.id);
 
