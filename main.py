@@ -10,6 +10,7 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, Response
+from postgrest.exceptions import APIError
 from pydantic import BaseModel
 
 from city.gazetteer import load_neighborhoods
@@ -99,9 +100,15 @@ app = FastAPI(lifespan=lifespan)
 # still serves them even now that the custom domain is primary), plus a
 # regex covering every per-branch/PR preview URL Vercel generates for this
 # same project (they all share the "-souravbis93-9101s-projects.vercel.app"
-# suffix). Local dev never needs an entry here: prototype/index.html's own
-# API constant already routes a localhost/LAN frontend to a local backend
-# on :8000, never to this deployed one — see the `_isLocalHost` check there.
+# suffix) OR any localhost/127.0.0.1 port. That last part matters even
+# though prototype/index.html's own _isLocalHost check already routes a
+# local frontend to a local :8000 backend — that assumption only holds
+# when the frontend is ALSO served from :8000 (same-origin, no CORS
+# involved at all). The moment the frontend is served from a separate
+# static server on its own port (e.g. `python -m http.server` on :8913,
+# this backend on :8000), that's a genuine cross-origin request and gets
+# silently blocked without an explicit allowance here — exactly what
+# broke local walkthrough testing.
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -110,7 +117,7 @@ app.add_middleware(
         "https://elara-souravbis93-9101s-projects.vercel.app",
         "https://elara-git-main-souravbis93-9101s-projects.vercel.app",
     ],
-    allow_origin_regex=r"https://elara-[a-z0-9]+-souravbis93-9101s-projects\.vercel\.app",
+    allow_origin_regex=r"(https://elara-[a-z0-9]+-souravbis93-9101s-projects\.vercel\.app)|(https?://(localhost|127\.0\.0\.1):\d+)",
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
@@ -268,12 +275,30 @@ def migrate_local_state(req: MigrateRequest) -> dict:
 
     points = max(0, min(req.points, COST_LADDER[-1]))  # sanity-clamp an implausible pre-existing value
     unlocked_count = max(0, min(req.unlocked_count, len(COST_LADDER)))
-    supabase.table("app_users").insert({
-        "device_id": req.device_id,
-        "points": points,
-        "unlocked_count": unlocked_count,
-        "last_seen": datetime.now(timezone.utc).isoformat(),
-    }).execute()
+    try:
+        supabase.table("app_users").insert({
+            "device_id": req.device_id,
+            "points": points,
+            "unlocked_count": unlocked_count,
+            "last_seen": datetime.now(timezone.utc).isoformat(),
+        }).execute()
+    except APIError as e:
+        # Two /migrate calls for the same brand-new device landing close
+        # enough together both pass the existence check above before
+        # either has inserted — the loser hits a duplicate-key error on
+        # app_users_pkey. That's not a real failure, just this same
+        # request arriving twice; fall back to the now-real row instead
+        # of surfacing a 500 (which also breaks CORS on the response,
+        # since FastAPI's default 500 handler doesn't carry the
+        # CORSMiddleware headers, so the browser reports a confusing
+        # "CORS error" that's actually this exception).
+        if e.code != "23505":
+            raise
+        row = _get_user_row(supabase, req.device_id)
+        return {
+            "status": "already_exists", "points": row["points"], "unlocked_count": row["unlocked_count"],
+            "referral_credits_count": _referral_credits_count(supabase, req.device_id),
+        }
     return {
         "status": "ok", "points": points, "unlocked_count": unlocked_count,
         "referral_credits_count": _referral_credits_count(supabase, req.device_id),
