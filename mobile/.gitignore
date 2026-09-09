@@ -10,6 +10,14 @@ android/local.properties
 android/captures
 android/.cxx
 
+# Signing credentials — never commit. The keystore itself lives outside
+# the repo entirely (~/elara-release/), losing it means never being able
+# to publish an update to this app again, so it's backed up separately,
+# not just kept off git.
+android/keystore.properties
+*.jks
+*.keystore
+
 # iOS build output
 ios/App/Pods
 ios/App/output
