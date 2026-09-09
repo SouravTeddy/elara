@@ -1282,6 +1282,12 @@ const _isLocalHost = location.hostname === 'localhost' || location.hostname === 
 const API = _isLocalHost
   ? `http://${location.hostname}:8000`
   : 'https://elara-production-9688.up.railway.app';
+// The branded custom domain — used for shared links regardless of which
+// host this page happens to be loaded from (the .vercel.app URLs still
+// work and still serve the same build, so a stale bookmark or preview
+// link left location.origin pointing at "elara-eosin.vercel.app" instead
+// of the real domain, leaking it into every share).
+const CANONICAL_APP_URL = 'https://elara.uncoverroads.com';
 
 // Anonymous per-device id for usage tracking — this app has no login, so
 // there's no user id to key server-side stats off. Generated once, kept
@@ -1836,7 +1842,8 @@ const petHugData = JSON.parse(document.getElementById('petHugData').textContent)
 let petAnim = null;
 
 function referralLink() {
-  return `${location.origin}${location.pathname}?ref=${deviceId}`;
+  const origin = _isLocalHost ? location.origin : CANONICAL_APP_URL;
+  return `${origin}${location.pathname}?ref=${deviceId}`;
 }
 
 function openInvitePopup() {
@@ -3377,12 +3384,13 @@ function awardShareBonus(origin, storyId) {
 
 sheetShareEl.addEventListener('click', async () => {
   if (!currentSheetItem) return;
-  // In production this hits the frontend's own domain, which Vercel
+  // In production this always uses the branded custom domain (not
+  // location.origin — see CANONICAL_APP_URL above), which Vercel
   // transparently rewrites (see prototype/vercel.json) to the Railway
-  // backend's real /s/ route — a shared link reads as elara-eosin.vercel.app,
-  // never the raw Railway URL. Local dev has no such rewrite, so it still
-  // goes straight to the local/deployed API directly there.
-  const shareUrl = _isLocalHost ? `${API}/s/${currentSheetItem.id}` : `${location.origin}/s/${currentSheetItem.id}`;
+  // backend's real /s/ route — a shared link reads as elara.uncoverroads.com,
+  // never the raw Railway URL or a *.vercel.app one. Local dev has no such
+  // rewrite, so it still goes straight to the local/deployed API directly there.
+  const shareUrl = _isLocalHost ? `${API}/s/${currentSheetItem.id}` : `${CANONICAL_APP_URL}/s/${currentSheetItem.id}`;
   const r = sheetShareEl.getBoundingClientRect();
   awardShareBonus({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, currentSheetItem.id);
 
