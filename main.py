@@ -107,8 +107,19 @@ app.add_middleware(
         "https://elara-eosin.vercel.app",
         "https://elara-souravbis93-9101s-projects.vercel.app",
         "https://elara-git-main-souravbis93-9101s-projects.vercel.app",
+        # The two native-app origins: Android's WebView sends this exact
+        # origin (server.androidScheme:"https" in capacitor.config.json,
+        # with NO port — unlike a local dev server, so the port-requiring
+        # regex below never matched it), and iOS defaults to Capacitor's
+        # own capacitor:// scheme since no ios.scheme override is set.
+        # Both were being rejected as "Disallowed CORS origin" (a 400 on
+        # every OPTIONS preflight) since the app first existed — /track
+        # and /migrate have never actually worked from either shipped
+        # native build until this fix.
+        "https://localhost",
+        "capacitor://localhost",
     ],
-    allow_origin_regex=r"(https://elara-[a-z0-9]+-souravbis93-9101s-projects\.vercel\.app)|(https?://(localhost|127\.0\.0\.1):\d+)",
+    allow_origin_regex=r"(https://elara-[a-z0-9]+-souravbis93-9101s-projects\.vercel\.app)|(https?://(localhost|127\.0\.0\.1)(:\d+)?)",
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
