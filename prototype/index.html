@@ -668,18 +668,22 @@
   .drawer-footer .action-row.subtle {
     padding-bottom: 0;
   }
-  /* Privacy + Terms on one row, centered, separated by a hairline rather
-     than each being its own full-width tap target like About Us above
-     them — two short legal links read as a matched pair this way instead
-     of two more items in the same list. */
+  /* Privacy + Terms on one row, separated by a hairline, rather than each
+     being its own full-width tap target like About Us above them — two
+     short legal links read as a matched pair this way instead of two more
+     items in the same list. Left-aligned (not centered) so "Privacy"
+     starts at the same left edge as "About Us" above it — the row reads
+     as one continuous left margin, not two different alignments stacked
+     on top of each other. */
   .drawer-legal-row {
-    display: flex; align-items: center; justify-content: center;
-    margin-top: 4px; padding: 0 18px;
+    display: flex; align-items: center; justify-content: flex-start;
+    margin-top: 4px;
   }
   .drawer-legal-row .action-row.subtle {
-    width: auto; flex: none; padding: 8px 12px;
+    width: auto; flex: none; padding: 8px 12px 8px 18px;
   }
   .drawer-legal-row .action-row.subtle + .action-row.subtle {
+    padding-left: 12px;
     border-left: 1px solid rgba(43,43,43,0.2);
   }
   /* transform/opacity are owned entirely by GSAP (see script below) — no
