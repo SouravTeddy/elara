@@ -515,6 +515,58 @@
   .invite-btn.copy { background: var(--bg); color: var(--ink); border: 1.5px solid var(--pin-ink); }
   .invite-close { margin-top: 14px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; color: var(--ink-body); cursor: pointer; text-decoration: underline; }
 
+  /* ---------------- first-run walkthrough ----------------
+     Prototyped and approved as an artifact first:
+     https://claude.ai/code/artifact/821ff9cf-b38e-40e3-92ce-929cb0310d59
+     A spotlight cutout (box-shadow trick, not a real mask) plus a
+     pointer-arrow callout, positioned per-step from the REAL target
+     element's getBoundingClientRect() — never fixed coordinates, so it
+     stays correct regardless of viewport size or where a pin actually
+     landed. Sits above everything else in the app (z-index 50). */
+  .wt-overlay {
+    position: absolute; inset: 0; z-index: 50; opacity: 0; pointer-events: none;
+    transition: opacity 0.25s ease; cursor: pointer;
+  }
+  .wt-overlay.show { opacity: 1; pointer-events: auto; }
+  .wt-spotlight {
+    position: absolute; border-radius: 50%;
+    box-shadow: 0 0 0 2000px rgba(20, 14, 9, 0.62);
+    border: 2px solid var(--bg);
+    transform: translate(-50%, -50%);
+    transition: left 0.45s cubic-bezier(.4,0,.2,1), top 0.45s cubic-bezier(.4,0,.2,1),
+                width 0.45s ease, height 0.45s ease, opacity 0.3s ease;
+  }
+  .wt-callout {
+    position: absolute; width: 216px; background: #fffdf8; border: 1.5px solid var(--pin-ink);
+    border-radius: 14px; padding: 14px 16px; box-shadow: 0 8px 20px rgba(43,43,43,0.3);
+    transform: translateX(-50%);
+    transition: left 0.45s cubic-bezier(.4,0,.2,1), top 0.45s cubic-bezier(.4,0,.2,1), opacity 0.3s ease;
+  }
+  .wt-callout::before {
+    content: ''; position: absolute; width: 14px; height: 14px; background: #fffdf8;
+    border-left: 1.5px solid var(--pin-ink); border-top: 1.5px solid var(--pin-ink);
+    /* Set per-step from JS (wtPositionOn) — when the box itself gets
+       clamped to stay on-screen near a viewport edge, the box's own
+       center is no longer the target's real position, so the arrow
+       shifts independently to keep pointing at the actual spotlight
+       instead of just the box's midpoint. 0px (unclamped/typical case)
+       reduces to the plain centered arrow. */
+    left: calc(50% + var(--wt-arrow-offset, 0px)); margin-left: -7px;
+  }
+  .wt-callout.arrow-up::before { top: -8px; transform: rotate(45deg); }
+  .wt-callout.arrow-down::before { bottom: -8px; transform: rotate(225deg); }
+  .wt-step-label { font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-body); margin-bottom: 5px; }
+  .wt-step-text { font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 14.5px; color: var(--ink); line-height: 1.35; }
+  .wt-dots { display: flex; gap: 5px; margin-top: 11px; }
+  .wt-dots span { width: 5px; height: 5px; border-radius: 50%; background: rgba(43,43,43,0.2); }
+  .wt-dots span.on { background: var(--ink-strong); width: 14px; border-radius: 3px; }
+  .wt-tap-hint { font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; color: var(--ink-body); margin-top: 8px; }
+  .wt-skip-btn {
+    position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: rgba(20,14,9,0.4); color: var(--bg); border: 1px solid rgba(245,235,224,0.5);
+    border-radius: 999px; padding: 6px 14px; font-family: 'IBM Plex Mono', monospace; font-size: 11px; cursor: pointer;
+  }
+
   /* Hamburger + drawer, per the established direction (city-menu-directions
      mock): no chip, no card, no backdrop dimming anywhere. The icon floats
      bare on the map — legible via its own drop-shadow, same technique a
@@ -1214,6 +1266,17 @@
     </button>
   </div>
   <div class="invite-close" id="inviteCloseBtn">Not now</div>
+</div>
+
+<div class="wt-overlay" id="wtOverlay">
+  <div class="wt-spotlight" id="wtSpotlight"></div>
+  <div class="wt-callout" id="wtCallout">
+    <div class="wt-step-label" id="wtStepLabel">Step 1 of 5</div>
+    <div class="wt-step-text" id="wtStepText"></div>
+    <div class="wt-dots" id="wtDots"></div>
+    <div class="wt-tap-hint" id="wtTapHint">Tap anywhere to continue</div>
+  </div>
+  <button class="wt-skip-btn" id="wtSkipBtn" type="button">Skip</button>
 </div>
 
 <div id="cityMsgBackdrop"></div>
@@ -3823,14 +3886,172 @@ onboardCtaEl.addEventListener('click', () => {
   setHomeCityName(onboardSelectedCity);
   swapHomeCityRow(onboardSelectedCity);
   const row = document.querySelector(`.city-row[data-city="${onboardSelectedCity}"]`);
-  switchToCity(CITY_ID_FOR_NAME[onboardSelectedCity], onboardSelectedCity, row);
+  // A small settle delay after the promise resolves — switchToCity's own
+  // flyTo (1800ms) isn't awaited by its promise (only loadCityData is),
+  // so starting the walkthrough the instant this resolves could overlap
+  // the tail of that camera animation. Not scientific, just gives the
+  // map a moment to actually finish arriving before pointing at it.
+  switchToCity(CITY_ID_FOR_NAME[onboardSelectedCity], onboardSelectedCity, row)
+    .then(() => setTimeout(maybeStartWalkthrough, 500));
   hideHomeCityPopup();
 });
+
+// ---------------- first-run walkthrough ----------------
+// Prototyped and approved as an artifact first:
+// https://claude.ai/code/artifact/821ff9cf-b38e-40e3-92ce-929cb0310d59
+const WALKTHROUGH_SEEN_KEY = 'elara_walkthrough_seen';
+const wtOverlayEl = document.getElementById('wtOverlay');
+const wtSpotlightEl = document.getElementById('wtSpotlight');
+const wtCalloutEl = document.getElementById('wtCallout');
+const wtStepLabelEl = document.getElementById('wtStepLabel');
+const wtStepTextEl = document.getElementById('wtStepText');
+const wtDotsEl = document.getElementById('wtDots');
+const wtTapHintEl = document.getElementById('wtTapHint');
+const wtSkipBtnEl = document.getElementById('wtSkipBtn');
+
+// Step 1 doesn't point at a real pin — an early version tried to (find
+// one in view, pan to one if not), but that meant either racing a
+// freshly-built marker's position before MapLibre had actually placed it
+// (getBoundingClientRect returning stale/default coordinates the instant
+// after addTo(map), before the next render pass), or having nothing to
+// point at at all on a city with no content yet. A plain decorative pin,
+// fixed at the exact center of the map regardless of city or real data,
+// sidesteps both — it's not a real marker, just the same pin visual
+// (see buildPin/iconSvg) positioned with plain CSS. Built once, right
+// before step 1 shows; torn down the moment step 1 ends.
+let wtDummyPinEl = null;
+function wtCreateDummyPin() {
+  // Appended inside wtOverlayEl itself, not map.getContainer() — a first
+  // attempt appended to the map container directly, which put it in a
+  // different stacking context than the spotlight (MapLibre's internal
+  // DOM has its own layered sub-containers, e.g. for the canvas), so it
+  // silently never showed through the spotlight's cutout. Same overlay,
+  // same stacking context as the spotlight removes that ambiguity
+  // entirely — inserted first so it paints before (visually under) the
+  // spotlight/callout siblings, though that only matters for a11y order,
+  // not visibility, since the spotlight itself has no fill.
+  const outer = document.createElement('div');
+  outer.className = 'pin-el active';
+  outer.style.cssText = 'position:absolute; left:50%; top:50%;';
+  const scale = sizeForZoom(map.getZoom(), MIN_Z, MAX_Z) / ICON_BASE;
+  outer.style.transform = `translate(-50%, -50%) scale(${scale})`;
+  const inner = document.createElement('div');
+  inner.className = 'pin-inner';
+  inner.innerHTML = iconSvg('event', strokeForSize(ICON_BASE));
+  outer.appendChild(inner);
+  wtOverlayEl.insertBefore(outer, wtOverlayEl.firstChild);
+  return outer;
+}
+function wtRemoveDummyPin() {
+  if (wtDummyPinEl) { wtDummyPinEl.remove(); wtDummyPinEl = null; }
+}
+
+// Targets are resolved lazily (functions, not elements) — cheap
+// insurance against any of these being re-rendered between steps.
+const WALKTHROUGH_STEPS = [
+  { text: 'Tap any pin to read the full story', getTarget: () => wtDummyPinEl },
+  { text: "Tap the city name to see what's near you", getTarget: () => cityChipEl },
+  { text: 'Earn points reading stories — unlock more cities', getTarget: () => pointsBadgeEl },
+  { text: 'Filter by what you care about', getTarget: () => filterRowEl.querySelector('.filter-pill') },
+  { text: 'All your cities, invite friends, and more', getTarget: () => hamBtnEl },
+];
+
+let wtStep = 0;
+let wtRunning = false;
+
+function wtPositionOn(el) {
+  const r = el.getBoundingClientRect();
+  const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  const radius = Math.max(r.width, r.height) / 2 + 10;
+  wtSpotlightEl.style.left = cx + 'px';
+  wtSpotlightEl.style.top = cy + 'px';
+  wtSpotlightEl.style.width = radius * 2 + 'px';
+  wtSpotlightEl.style.height = radius * 2 + 'px';
+
+  // Below the target for every step, including the center-screen pin —
+  // consistent placement reads better than "sometimes below, sometimes
+  // above." Only flips to above as a genuine safety fallback if a target
+  // ever sits low enough that "below" would run off-screen (nothing in
+  // the current 5 steps does — menu/chip/badge/filters are all near the
+  // top, the pin sits at dead center).
+  const belowTarget = cy < window.innerHeight * 0.7;
+  // Clamping the box near a screen edge (e.g. a pin that jittered close
+  // to the map edge) used to leave the arrow pointing at the box's own
+  // midpoint instead of the real target — visibly disconnected from the
+  // spotlight it's supposed to be explaining. The box still clamps to
+  // stay on-screen, but the arrow now shifts independently to keep
+  // pointing at the true target (cx), clamped only enough to stay
+  // visually inside the box itself.
+  const calloutHalfWidth = 108, edgeMargin = 12;
+  const clampedCenterX = Math.min(Math.max(cx, calloutHalfWidth + edgeMargin), window.innerWidth - calloutHalfWidth - edgeMargin);
+  const rawArrowOffset = cx - clampedCenterX;
+  const maxArrowOffset = calloutHalfWidth - 16;
+  const arrowOffset = Math.min(Math.max(rawArrowOffset, -maxArrowOffset), maxArrowOffset);
+  wtCalloutEl.style.setProperty('--wt-arrow-offset', arrowOffset + 'px');
+
+  wtCalloutEl.style.left = clampedCenterX + 'px';
+  wtCalloutEl.classList.toggle('arrow-up', belowTarget);
+  wtCalloutEl.classList.toggle('arrow-down', !belowTarget);
+  if (belowTarget) {
+    wtCalloutEl.style.top = (r.bottom + 14) + 'px';
+  } else {
+    wtCalloutEl.style.top = (r.top - 14 - wtCalloutEl.offsetHeight) + 'px';
+  }
+}
+
+function wtRenderDots() {
+  wtDotsEl.innerHTML = WALKTHROUGH_STEPS.map((_, i) => `<span class="${i === wtStep ? 'on' : ''}"></span>`).join('');
+}
+
+function wtShowStep(i) {
+  const s = WALKTHROUGH_STEPS[i];
+  const target = s.getTarget();
+  if (!target) { wtAdvance(); return; } // nothing to point at — skip cleanly rather than spotlight nothing
+
+  wtPositionOn(target);
+  wtStepLabelEl.textContent = `Step ${i + 1} of ${WALKTHROUGH_STEPS.length}`;
+  wtStepTextEl.textContent = s.text;
+  wtTapHintEl.textContent = i === WALKTHROUGH_STEPS.length - 1 ? 'Tap anywhere to finish' : 'Tap anywhere to continue';
+  wtRenderDots();
+  wtSpotlightEl.style.opacity = '1';
+  wtCalloutEl.style.opacity = '1';
+}
+
+function wtAdvance() {
+  if (!wtRunning) return;
+  if (wtStep === 0) wtRemoveDummyPin(); // only ever needed for step 1
+  wtStep++;
+  if (wtStep >= WALKTHROUGH_STEPS.length) { wtFinish(); return; }
+  wtShowStep(wtStep);
+}
+
+function wtFinish() {
+  wtRemoveDummyPin(); // covers Skip being tapped mid-step-1
+  wtOverlayEl.classList.remove('show');
+  wtRunning = false;
+  localStorage.setItem(WALKTHROUGH_SEEN_KEY, '1');
+}
+
+function maybeStartWalkthrough() {
+  if (localStorage.getItem(WALKTHROUGH_SEEN_KEY)) return;
+  wtStep = 0;
+  wtRunning = true;
+  wtDummyPinEl = wtCreateDummyPin();
+  wtOverlayEl.classList.add('show');
+  wtShowStep(wtStep);
+}
+
+wtOverlayEl.addEventListener('click', (e) => {
+  if (e.target === wtSkipBtnEl) return;
+  wtAdvance();
+});
+wtSkipBtnEl.addEventListener('click', wtFinish);
 
 map.on('load', () => {
   initReveal();
   loadCityData(BOOT_CITY_ID, true).then(() => {
     if (!STORED_HOME_CITY_NAME) showHomeCityPopup();
+    else setTimeout(maybeStartWalkthrough, 500);
   });
 });
 
