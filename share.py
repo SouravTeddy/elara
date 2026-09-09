@@ -119,39 +119,41 @@ def _page_shell(body: str, title: str = "Elara", og_description: str = "", image
     margin: 12px 22px 0; font-family: 'IBM Plex Sans', sans-serif; font-size: 15px;
     line-height: 1.6; color: #3a352c;
   }}
+  /* Same pill shape and padding as .hook below — one primary, one
+     secondary, but a matched pair, not two different button families.
+     Label and domain sit on one row (not stacked) so the height matches
+     .hook's single line too. The domain still isn't set in Fredoka
+     (that's what broke before on a long domain) — it's a small mono
+     fragment with its own capped width and ellipsis, so a long domain
+     truncates instead of stretching the button or wrapping. */
   .cta {{
-    margin: 22px 22px 0; display: flex; align-items: center; justify-content: center; gap: 8px;
+    margin: 22px 22px 0; cursor: pointer; text-decoration: none;
+    display: flex; align-items: center; justify-content: center; gap: 6px;
     background: var(--ink-strong); color: #fffdf8; border: none; border-radius: 999px;
-    /* The button label is now a fixed short phrase ("Read Full Story"),
-       never an arbitrary-length domain — swapping the font-family away
-       from Fredoka was a band-aid for cramming a long domain string into
-       a display font; removing the domain from the button entirely (see
-       .cta-source below) fixes the actual problem, so this goes back to
-       Fredoka, matching every other button in the app. */
-    font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 15px;
-    padding: 14px 20px; box-shadow: 0 6px 18px rgba(122,74,42,0.35); cursor: pointer;
-    text-decoration: none; text-align: center;
+    padding: 12px 18px; box-shadow: 0 6px 18px rgba(122,74,42,0.35);
   }}
-  /* The domain lives here instead — small, muted, plain mono, same
-     "Source:" convention the in-app news card stamp uses. No length
-     constraints to fight since it's not inside a punchy button anymore. */
-  .cta-source {{
-    margin: 8px 22px 0; text-align: center;
+  .cta-label {{ font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 15px; white-space: nowrap; }}
+  .cta-domain {{
+    max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     /* Explicit 400 — without it this defaulted to "normal," but only
        500/600 were ever loaded for this font, so the browser silently
        substituted the nearest weight it had (500, medium), rendering
        heavier than intended for a small caption. 400 is now actually
        loaded (see the font link above) so this gets a true regular. */
-    font-family: 'IBM Plex Mono', monospace; font-weight: 400; font-size: 12px; color: var(--ink-body);
+    font-family: 'IBM Plex Mono', monospace; font-weight: 400; font-size: 11px; color: rgba(255,253,248,0.72);
   }}
   /* Secondary button now (outline pill, same family as the app's own
      .invite-btn.copy treatment) instead of plain inline text — reads as a
      clear second action under the primary "Read on X" button, not just a
      line of text with an arrow appended. align-items:center (not
      baseline) because the wordmark SVG has no real text baseline to align
-     to — that was the source of the previous misalignment. */
+     to — that was the source of the previous misalignment. Sits directly
+     under the primary CTA now (tight margin) so the two actions read as
+     one adjacent pair — previously the publisher-contact footer sat
+     between them, visually splitting what are really the page's only two
+     buttons. */
   .hook {{
-    margin: 18px 22px 0; cursor: pointer; text-decoration: none;
+    margin: 12px 22px 0; cursor: pointer; text-decoration: none;
     display: flex; align-items: center; justify-content: center; gap: 7px;
     background: var(--card); border: 1.5px solid var(--pin-ink); border-radius: 999px;
     padding: 12px 18px;
@@ -165,8 +167,9 @@ def _page_shell(body: str, title: str = "Elara", og_description: str = "", image
   }}
   /* No longer margin-top:auto/pinned to the flex-bottom — on a longer
      headline+subtitle that pushed this below the fold, needing a scroll
-     to ever see the publisher-contact line. Now sits right after the CTA
-     instead, inside the same first screenful on any real device. */
+     to ever see the publisher-contact line. Sits right after both CTAs
+     instead (not between them — see .hook above), inside the same first
+     screenful on any real device. */
   .footer {{
     margin: 18px 22px 0; padding: 14px 0 0; text-align: center;
     border-top: 1px solid rgba(43,43,43,0.12);
@@ -205,10 +208,12 @@ def render_share_page(item: dict | None, image_url: str | None = None) -> str:
   <span class="tag">{html.escape(tag)}</span>
   <p class="title">{headline}</p>
   <p class="body-text">{subtitle}</p>
-  <a class="cta" href="{html.escape(source_url)}" target="_blank" rel="noopener">Read Full Story</a>
-  <p class="cta-source">on {html.escape(domain)}</p>
-  {_footer_html()}
+  <a class="cta" href="{html.escape(source_url)}" target="_blank" rel="noopener">
+    <span class="cta-label">Read Full Story</span>
+    <span class="cta-domain">on {html.escape(domain)}</span>
+  </a>
   <a class="hook" href="{html.escape(APP_URL)}"><span>Psst — there's more on</span>{_wordmark_svg(56, "var(--ink-strong)")}</a>
+  {_footer_html()}
   <p class="tagline">No login. No noise. Just what's actually happening near you, live on a map.</p>
 '''
 
