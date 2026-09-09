@@ -1,0 +1,23 @@
+# Node
+node_modules
+npm-debug.log*
+
+# Android build output
+android/build
+android/app/build
+android/.gradle
+android/local.properties
+android/captures
+android/.cxx
+
+# iOS build output
+ios/App/Pods
+ios/App/output
+ios/DerivedData
+ios/App/App/public
+
+# Capacitor auto-copies web assets into these on every sync — no need to
+# track the copies themselves, only the source at ../prototype.
+android/app/src/main/assets/public
+
+.DS_Store

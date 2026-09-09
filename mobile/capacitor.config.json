@@ -1,0 +1,11 @@
+{
+  "appId": "com.uncoverroadsapp.elara",
+  "appName": "Elara",
+  "webDir": "../prototype",
+  "server": {
+    "androidScheme": "https"
+  },
+  "ios": {
+    "contentInset": "never"
+  }
+}

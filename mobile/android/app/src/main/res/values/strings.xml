@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Elara</string>
+    <string name="title_activity_main">Elara</string>
+    <string name="package_name">com.uncoverroadsapp.elara</string>
+    <string name="custom_url_scheme">com.uncoverroadsapp.elara</string>
+</resources>

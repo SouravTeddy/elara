@@ -1310,9 +1310,18 @@
 // hardcoded localhost. Anywhere else (the deployed Vercel frontend) talks
 // to the deployed Railway backend instead, since there's no port-8000
 // process running on that host to reach.
-const _isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1'
+// The Capacitor-wrapped native app serves this same page from
+// https://localhost (androidScheme:"https" in capacitor.config.json) —
+// without this check, a real phone running the native app would match
+// the exact same localhost test a dev machine does, silently trying to
+// reach a port-8000 dev server that doesn't exist on the phone, and
+// building https://localhost/... share/referral links instead of real
+// ones. window.Capacitor is injected by the native runtime itself before
+// this script runs, so it's never present in an ordinary browser tab.
+const _isNativeApp = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+const _isLocalHost = !_isNativeApp && (location.hostname === 'localhost' || location.hostname === '127.0.0.1'
   || /^192\.168\.\d{1,3}\.\d{1,3}$/.test(location.hostname)
-  || /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(location.hostname);
+  || /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(location.hostname));
 const API = _isLocalHost
   ? `http://${location.hostname}:8000`
   : 'https://elara-production-9688.up.railway.app';
@@ -1876,8 +1885,15 @@ const petHugData = JSON.parse(document.getElementById('petHugData').textContent)
 let petAnim = null;
 
 function referralLink() {
-  const origin = _isLocalHost ? location.origin : CANONICAL_APP_URL;
-  return `${origin}${location.pathname}?ref=${deviceId}`;
+  // location.pathname only makes sense for the local-dev branch — inside
+  // the native app it could be "/index.html" or something Capacitor/
+  // WebView-specific depending on platform, and the production site is a
+  // single page at its root regardless, so the canonical branch always
+  // just points at "/" rather than trusting whatever pathname the current
+  // context happens to report.
+  return _isLocalHost
+    ? `${location.origin}${location.pathname}?ref=${deviceId}`
+    : `${CANONICAL_APP_URL}/?ref=${deviceId}`;
 }
 
 function openInvitePopup() {
