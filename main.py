@@ -25,21 +25,20 @@ logger = logging.getLogger(__name__)
 
 _scheduler = BackgroundScheduler()
 
-# Bangalore is the flagship city with real usage — crawled every 4 hours
-# (was hourly; standardized down alongside the other 6 cities to keep
-# ongoing Serper/Anthropic spend predictable pre-launch). Bump this back up
-# once there's enough traffic to justify fresher pins.
-_MONITORED_CITIES = [("bangalore", "Bangalore")]
-
-# The 6 newly-seeded cities have no real usage yet — crawled twice a day,
-# standardized with Bangalore's cadence above rather than the old
-# once-a-day/hourly split. Revisit once there's actual traction in them.
+# All 7 cities on the same 4-hour cadence ahead of store review/launch —
+# the earlier split (Bangalore every 4h, the other 6 at 12h since they had
+# "no real usage yet") left Mumbai/Delhi/Chennai/Hyderabad thin enough
+# that a reviewer choosing one as their free home city during onboarding
+# could land on an empty map. Revisit splitting this again once there's
+# real per-city traffic data to justify it.
 # APScheduler's interval trigger fires each job's first run immediately on
-# registration (not after waiting a full interval), so these still get
-# baseline content from the moment the server starts, not an empty window.
-_DAILY_MONITORED_CITIES = [
-    ("mumbai", "Mumbai"), ("delhi", "Delhi"), ("chennai", "Chennai"),
-    ("hyderabad", "Hyderabad"), ("pune", "Pune"), ("kolkata", "Kolkata"),
+# registration (not after waiting a full interval), so every city gets a
+# fresh crawl the moment the server restarts with this change deployed,
+# not after waiting a full 4-hour window.
+_MONITORED_CITIES = [
+    ("bangalore", "Bangalore"), ("mumbai", "Mumbai"), ("delhi", "Delhi"),
+    ("chennai", "Chennai"), ("hyderabad", "Hyderabad"), ("pune", "Pune"),
+    ("kolkata", "Kolkata"),
 ]
 
 
@@ -75,14 +74,6 @@ async def lifespan(app: FastAPI):
         anthropic_client=anthropic_client,
         serper_api_key=serper_api_key,
         interval_minutes=4 * 60,
-    )
-    register_crawl_jobs(
-        _scheduler,
-        cities=_DAILY_MONITORED_CITIES,
-        supabase_client=supabase_client,
-        anthropic_client=anthropic_client,
-        serper_api_key=serper_api_key,
-        interval_minutes=12 * 60,
     )
     if not _scheduler.running:
         _scheduler.start()
