@@ -649,12 +649,38 @@
   }
   .action-row svg { width: 17px; height: 17px; flex: none; }
   .action-row svg path, .action-row svg rect { stroke: var(--pin-ink); stroke-width: 1.8; fill: none; stroke-linecap: round; stroke-linejoin: round; }
-  /* Pinned to the very bottom of the panel (margin-top:auto in the flex
-     column), plain text with no icon, and a quiet ink-body color — a
-     footer link, not another primary action alongside Feedback. */
+  /* Plain text with no icon, quiet ink-body color — a footer link, not
+     another primary action alongside Feedback. Pinning to the bottom is
+     now owned by .drawer-footer below (one auto-margin for the whole
+     group), not by this class — three separate elements each carrying
+     margin-top:auto individually was fragile the moment the drawer's
+     content got tall enough to actually need the overflow-y:auto scroll,
+     and gave Privacy/Terms no way to sit side by side either. */
   .action-row.subtle {
-    margin-top: auto; font-size: 13px; font-weight: 500; color: var(--ink-body);
-    padding-bottom: 18px;
+    font-size: 13px; font-weight: 500; color: var(--ink-body);
+  }
+  /* One auto-margin for the whole About/Privacy/Terms group — pins it as
+     a unit to the very bottom of the drawer instead of each row fighting
+     for its own leftover space. */
+  .drawer-footer {
+    margin-top: auto; padding-bottom: 18px;
+  }
+  .drawer-footer .action-row.subtle {
+    padding-bottom: 0;
+  }
+  /* Privacy + Terms on one row, centered, separated by a hairline rather
+     than each being its own full-width tap target like About Us above
+     them — two short legal links read as a matched pair this way instead
+     of two more items in the same list. */
+  .drawer-legal-row {
+    display: flex; align-items: center; justify-content: center;
+    margin-top: 4px; padding: 0 18px;
+  }
+  .drawer-legal-row .action-row.subtle {
+    width: auto; flex: none; padding: 8px 12px;
+  }
+  .drawer-legal-row .action-row.subtle + .action-row.subtle {
+    border-left: 1px solid rgba(43,43,43,0.2);
   }
   /* transform/opacity are owned entirely by GSAP (see script below) — no
      CSS transitions here. Mixing CSS-transition classes with JS-driven
@@ -1115,9 +1141,13 @@
   <hr class="drawer-divider">
   <button class="action-row" id="shareAppBtn" type="button"><svg viewBox="0 0 24 24"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.5" x2="15.4" y2="6.5"/><line x1="8.6" y1="13.5" x2="15.4" y2="17.5"/></svg>Invite friends</button>
   <a class="action-row" id="feedbackLink" href="mailto:hello@uncoverroads.com?subject=feedback%20on%20elara"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 6 L12 13 L21 6"/></svg>Feedback</a>
-  <a class="action-row subtle" id="aboutUsLink" href="https://uncoverroads.com/" target="_blank" rel="noopener noreferrer">About Us</a>
-  <a class="action-row subtle" id="privacyLink" href="https://uncoverroads.com/elara/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>
-  <a class="action-row subtle" id="termsLink" href="https://uncoverroads.com/elara/terms" target="_blank" rel="noopener noreferrer">Terms & Conditions</a>
+  <div class="drawer-footer">
+    <a class="action-row subtle" id="aboutUsLink" href="https://uncoverroads.com/" target="_blank" rel="noopener noreferrer">About Us</a>
+    <div class="drawer-legal-row">
+      <a class="action-row subtle" id="privacyLink" href="https://uncoverroads.com/elara/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
+      <a class="action-row subtle" id="termsLink" href="https://uncoverroads.com/elara/terms" target="_blank" rel="noopener noreferrer">TnC</a>
+    </div>
+  </div>
 </div>
 
 <div class="pts-backdrop" id="ptsBackdrop"></div>
