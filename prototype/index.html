@@ -217,6 +217,19 @@
   .pts-progress-track { height: 8px; background: rgba(43,43,43,0.1); border-radius: 999px; overflow: hidden; margin-bottom: 6px; }
   .pts-progress-fill { height: 100%; width: 0%; background: var(--ink-strong); border-radius: 999px; transition: width 0.4s ease; }
   .pts-progress-note { font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; color: var(--ink-body); text-align: center; margin-bottom: 6px; }
+  .pts-total-row.hide, .pts-progress-track.hide, .pts-progress-note.hide { display: none; }
+
+  /* Once every city is unlocked there's no "next city" left to progress
+     toward, so the fraction/bar/CTA (all built around NEXT_UNLOCK_COST)
+     stop making sense — swapped for a flat celebratory block instead. */
+  .pts-maxed {
+    display: none; text-align: center; background: #fffdf8;
+    border: 1.5px solid var(--pin-ink); border-radius: 12px; padding: 20px 16px; margin-bottom: 22px;
+  }
+  .pts-maxed.show { display: block; }
+  .pts-maxed-emoji { font-size: 22px; margin-bottom: 6px; }
+  .pts-maxed-title { font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 15px; color: var(--ink); line-height: 1.3; }
+  .pts-maxed-sub { font-family: 'IBM Plex Mono', monospace; font-size: 11.5px; color: var(--ink-body); margin-top: 4px; }
 
   /* Only ever visible once ready — the panel could already tell you "ready
      to unlock," but never where to actually act on that, so this is the
@@ -1114,6 +1127,11 @@
     <div class="pts-panel-lbl">Points</div>
   </div>
 
+  <div class="pts-maxed" id="ptsMaxed">
+    <div class="pts-maxed-emoji">🎉</div>
+    <div class="pts-maxed-title">You've unlocked all our cities</div>
+    <div class="pts-maxed-sub">More cities coming soon</div>
+  </div>
   <div class="pts-total-row" id="ptsTotalRow"></div>
   <div class="pts-progress-track"><div class="pts-progress-fill" id="ptsProgressFill"></div></div>
   <p class="pts-progress-note" id="ptsProgressNote"></p>
@@ -1440,14 +1458,33 @@ const ptsBackdropEl = document.getElementById('ptsBackdrop');
 const ptsPanelEl = document.getElementById('ptsPanel');
 const ptsPanelCountEl = document.getElementById('ptsPanelCount');
 const ptsTotalRowEl = document.getElementById('ptsTotalRow');
+const ptsProgressTrackEl = document.querySelector('.pts-progress-track');
 const ptsProgressFillEl = document.getElementById('ptsProgressFill');
 const ptsProgressNoteEl = document.getElementById('ptsProgressNote');
+const ptsMaxedEl = document.getElementById('ptsMaxed');
 const ptsTierListEl = document.getElementById('ptsTierList');
 const ptsCtaEl = document.getElementById('ptsCta');
 
 // No K/L abbreviation, even at 5,00,000+ — just the plain number, with
 // Indian-style comma grouping for legibility at that many digits.
 function formatPoints(n) { return n.toLocaleString('en-IN'); }
+
+// Compact form for the two places the count is displayed BIG (ring badge,
+// panel header) — a raw en-IN string overflows the 44px ring well before
+// it overflows the panel, so both use the same capped label. Below 1L this
+// mirrors formatPoints' grouping just abbreviated; past 1L we stop trying
+// to be precise (100001+ is unreachable while the account still has an
+// unopened city to earn toward, since COST_LADDER tops out at 20,000 — see
+// getUnlockedCityIds() below) and call it what it is.
+function formatBadgePoints(n) {
+  if (n > 100001) return 'a lot';
+  if (n >= 100000) return '1L' + (n === 100000 ? '' : '+');
+  if (n >= 1000) {
+    const k = n / 1000;
+    return Math.floor(k) + 'K' + (Number.isInteger(k) ? '' : '+');
+  }
+  return String(n);
+}
 
 // Circumference of the ring's own r=18 circle (2*PI*18) — the fill arc's
 // stroke-dashoffset is set relative to this, so the visible arc length is
@@ -1460,21 +1497,34 @@ pointsRingFillEl.style.strokeDasharray = String(PTS_RING_CIRC);
 // everywhere points/unlockedCount change instead of updating each display
 // separately, so the two can never drift out of sync with each other.
 function updatePointsDisplay() {
-  pointsCountEl.textContent = formatPoints(points);
+  pointsCountEl.textContent = formatBadgePoints(points);
   const pct = Math.max(0, Math.min(1, points / NEXT_UNLOCK_COST));
   pointsRingFillEl.style.strokeDashoffset = String(PTS_RING_CIRC * (1 - pct));
 
-  ptsPanelCountEl.textContent = formatPoints(points);
+  // getUnlockedCityIds().size is the real, unclamped count of cities ever
+  // actually purchased — unlockedCount (used for NEXT_UNLOCK_COST/the tier
+  // list below) is clamped to COST_LADDER.length - 1 so it always has a
+  // valid rung to point at, so it can't tell "all unlocked" from "on the
+  // last rung." This is the only place that can.
+  const allCitiesUnlocked = getUnlockedCityIds().size >= COST_LADDER.length;
+
+  ptsPanelCountEl.textContent = formatBadgePoints(points);
   const remaining = Math.max(0, NEXT_UNLOCK_COST - points);
-  ptsTotalRowEl.innerHTML = `<b>${formatPoints(Math.min(points, NEXT_UNLOCK_COST))}</b> / ${formatPoints(NEXT_UNLOCK_COST)} pts to your next city`;
-  ptsProgressFillEl.style.width = (pct * 100) + '%';
-  ptsProgressNoteEl.textContent = pointsReady
-    ? `Ready to unlock · ${unlockedCount} of ${COST_LADDER.length} cities unlocked`
-    : `${formatPoints(remaining)} pts to go · ${unlockedCount} of ${COST_LADDER.length} cities unlocked`;
-  ptsCtaEl.classList.toggle('show', pointsReady);
+  ptsMaxedEl.classList.toggle('show', allCitiesUnlocked);
+  ptsTotalRowEl.classList.toggle('hide', allCitiesUnlocked);
+  ptsProgressTrackEl.classList.toggle('hide', allCitiesUnlocked);
+  ptsProgressNoteEl.classList.toggle('hide', allCitiesUnlocked);
+  if (!allCitiesUnlocked) {
+    ptsTotalRowEl.innerHTML = `You've got <b>${formatPoints(points)}</b> points`;
+    ptsProgressFillEl.style.width = (pct * 100) + '%';
+    ptsProgressNoteEl.innerHTML = pointsReady
+      ? `Ready to unlock your next city!`
+      : `<b>${formatPoints(remaining)}</b> more to your next city`;
+  }
+  ptsCtaEl.classList.toggle('show', pointsReady && !allCitiesUnlocked);
 
   ptsTierListEl.innerHTML = COST_LADDER.map((cost, i) => {
-    const state = i < unlockedCount ? 'done' : i === unlockedCount ? 'current' : 'future';
+    const state = (i < unlockedCount || allCitiesUnlocked) ? 'done' : i === unlockedCount ? 'current' : 'future';
     const marker = state === 'done' ? '<span class="tier-check">✓</span>'
       : state === 'current' ? '<span class="tier-dot"></span>' : '';
     return `<div class="pts-tier ${state}">${marker}<span class="tier-label">${i + 2}${ordinalSuffix(i + 2)} city</span><span class="tier-cost">${formatPoints(cost)} pts</span></div>`;
