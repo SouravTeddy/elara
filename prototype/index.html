@@ -1677,7 +1677,9 @@ function setPtsPanelOpen(open) {
 }
 pointsBadgeEl.addEventListener('click', (e) => {
   e.stopPropagation();
-  setPtsPanelOpen(!ptsPanelEl.classList.contains('open'));
+  const opening = !ptsPanelEl.classList.contains('open');
+  if (opening) track('points_panel_open');
+  setPtsPanelOpen(opening);
 });
 ptsBackdropEl.addEventListener('click', () => setPtsPanelOpen(false));
 
@@ -1687,6 +1689,7 @@ ptsBackdropEl.addEventListener('click', () => setPtsPanelOpen(false));
 // renderCityLocks/costGlowBreathe).
 ptsCtaEl.addEventListener('click', (e) => {
   e.stopPropagation();
+  track('unlock_cta_click');
   setPtsPanelOpen(false);
   setMenuOpen(true);
 });
@@ -1873,6 +1876,14 @@ tapCatcherEl.addEventListener('click', collapseExpanded);
 // delay navigation to get the tracking call out.
 document.getElementById('feedbackLink').addEventListener('click', () => track('feedback_click'));
 document.getElementById('aboutUsLink').addEventListener('click', () => track('about_us_click'));
+document.getElementById('privacyLink').addEventListener('click', () => track('privacy_click'));
+document.getElementById('termsLink').addEventListener('click', () => track('terms_click'));
+// #sheetSrc's href/content are rewritten per-story inside openSheet, but
+// the element itself is never recreated — one listener here covers every
+// story, reading whichever item is currently open at click time.
+document.getElementById('sheetSrc').addEventListener('click', () => {
+  if (currentSheetItem) track('source_click', { story_id: currentSheetItem.id });
+});
 
 // --- Invite friends (referral) --------------------------------------
 // Same ladder value as REFERRAL_POINTS in main.py (search that file for
@@ -1935,6 +1946,7 @@ document.getElementById('inviteShareBtn').addEventListener('click', async () => 
 
 document.getElementById('inviteCopyBtn').addEventListener('click', async () => {
   if (!navigator.clipboard) return;
+  track('copy_app_link_click');
   const labelEl = document.getElementById('inviteCopyLabel');
   try {
     await navigator.clipboard.writeText(referralLink());
@@ -2432,6 +2444,11 @@ function requestNearMeLocation() {
       retreatCat();
 
       const { latitude, longitude } = position.coords;
+      // One fix per grant, not per watchPosition update (see
+      // handlePawWatchPosition above, which fires continuously and stays
+      // silent) — this is the actual "where did this device use near-me
+      // from" signal, not a live trail.
+      track('near_me_used', { lat: latitude, lng: longitude });
 
       // Independent of whichever city happens to be actively browsed right
       // now (switchToCity mutates CITY_BOUNDS/CITY_CENTER_* to match that,
@@ -2670,7 +2687,11 @@ function setMenuOpen(open) {
     onUpdate: () => hamAnim.goToAndStop(hamFrame.f, true),
   });
 }
-hamBtnEl.addEventListener('click', () => setMenuOpen(!menuOpen));
+hamBtnEl.addEventListener('click', () => {
+  const opening = !menuOpen;
+  if (opening) track('menu_open');
+  setMenuOpen(opening);
+});
 
 // Tap anywhere else — the map, empty space inside the drawer (the wordmark,
 // section label, rule lines, plain city-name text all sit inside #drawer
@@ -2837,6 +2858,7 @@ filterRowEl.querySelectorAll('.filter-pill').forEach(pill => {
     playPillPop(pill, turningOn);
     if (turningOn) activeTopics.add(topic); else activeTopics.delete(topic);
     markers.forEach(applyTopicFilter);
+    track('topic_filter_toggle', { topic, on: turningOn });
   });
 });
 
@@ -3260,6 +3282,7 @@ function openSheet(item, pinOuterEl) {
   selectedPin = markers.find(m => m.outer === pinOuterEl);
   if (selectedPin) pinOuterEl.classList.add('selected');
   currentSheetItem = item;
+  track('story_open', { story_id: item.id, category: item.category });
 
   const CATEGORY_LABEL = { news: 'News', event: 'Event', business: 'Business', civic: 'Civic', crime: 'Crime', protest: 'News', traffic: 'News' };
   document.getElementById('sheetTag').textContent = (CATEGORY_LABEL[item.category] || 'News') + (item.neighborhood ? ' · ' + item.neighborhood.replace(/_/g, ' ') : '');
@@ -3796,6 +3819,7 @@ function hideHomeCityPopup() {
 // as a drawer tap would, after swapHomeCityRow relabels which drawer row
 // is the always-free one.
 onboardCtaEl.addEventListener('click', () => {
+  track('onboarding_city_selected', { city: onboardSelectedCity });
   setHomeCityName(onboardSelectedCity);
   swapHomeCityRow(onboardSelectedCity);
   const row = document.querySelector(`.city-row[data-city="${onboardSelectedCity}"]`);

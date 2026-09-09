@@ -200,6 +200,14 @@ MAX_POINT_EVENTS_PER_MINUTE = 20
 _KNOWN_EVENT_TYPES = {
     "session_start", "point_earned", "city_unlock", "feedback_click", "about_us_click",
     "share_app_click", "share_news", "city_switch",
+    # Broader interaction coverage — none of these award points or touch
+    # points/unlocked_count, they're pure analytics rows (see the plain
+    # else-branch at the bottom of track_event, which just inserts and
+    # returns without touching the user row for any event_type not
+    # explicitly handled above it).
+    "story_open", "source_click", "topic_filter_toggle", "near_me_used",
+    "points_panel_open", "unlock_cta_click", "menu_open",
+    "copy_app_link_click", "privacy_click", "terms_click", "onboarding_city_selected",
 }
 
 SHARE_NEWS_POINTS = 10
