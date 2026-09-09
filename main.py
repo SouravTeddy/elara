@@ -31,10 +31,12 @@ _scheduler = BackgroundScheduler()
 # that a reviewer choosing one as their free home city during onboarding
 # could land on an empty map. Revisit splitting this again once there's
 # real per-city traffic data to justify it.
-# APScheduler's interval trigger fires each job's first run immediately on
-# registration (not after waiting a full interval), so every city gets a
-# fresh crawl the moment the server restarts with this change deployed,
-# not after waiting a full 4-hour window.
+# register_crawl_jobs forces next_run_time=now for each job (see its own
+# comment in crawler/scheduler.py) — the assumption that IntervalTrigger
+# fires immediately on registration by default turned out to be wrong,
+# and every city sat with zero crawls for a full 4-hour window after
+# every deploy until that fix. This comment used to make the same wrong
+# claim; corrected here too so it doesn't mislead the next reader.
 _MONITORED_CITIES = [
     ("bangalore", "Bangalore"), ("mumbai", "Mumbai"), ("delhi", "Delhi"),
     ("chennai", "Chennai"), ("hyderabad", "Hyderabad"), ("pune", "Pune"),
