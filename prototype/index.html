@@ -3497,6 +3497,16 @@ async function loadCityData(cityId, isInitial) {
       fetch(`${API}/city-feed?city=${cityId}`).then(r => r.json()),
     ]);
     neighborhoods = nbRes;
+    // A failed/unexpected response (backend error page, city id typo)
+    // lands here as something that isn't an array — .sort() on it throws,
+    // which used to propagate straight out of this function uncaught.
+    // Since this always runs inside switchToCity's `await`, that silently
+    // skipped every line after it, including setMenuOpen(false) — so a
+    // single bad response left the (78vw-wide, translucent) drawer stuck
+    // open indefinitely, reading as a totally blank map, not an error.
+    if (!Array.isArray(feedRes)) {
+      throw new Error(`city-feed for "${cityId}" returned non-array: ${JSON.stringify(feedRes).slice(0, 200)}`);
+    }
     const allEvents = feedRes.sort(() => Math.random() - 0.5);
     // Precompute every item's target position up front so the reveal queue
     // can prioritize by current viewport before the pin DOM exists.
@@ -3507,6 +3517,11 @@ async function loadCityData(cityId, isInitial) {
     const initialCount = Math.min(INITIAL_COUNT, allEvents.length);
     queue = allEvents.slice(initialCount);
     markers = allEvents.slice(0, initialCount).map(item => buildPin(item, true));
+  } catch (err) {
+    // Caught here, not left to reject — a broken fetch for one city
+    // should still leave the app in a clean, interactive state (empty map,
+    // closed drawer), not a stuck-open drawer with no visible explanation.
+    console.error(`[loadCityData] failed to load city "${cityId}":`, err);
   } finally {
     if (isInitial) {
       // Always hide the loading screen, even if the fetch failed (backend
@@ -3655,8 +3670,15 @@ async function switchToCity(cityId, cityName, row) {
   dismissArrow();
   clearCityPins();
   map.flyTo({ center: [CITY_CENTER_LON, CITY_CENTER_LAT], zoom: 12, duration: 1800, essential: true });
-  await loadCityData(cityId, false);
-  setMenuOpen(false);
+  // finally, not just a plain call after the await — loadCityData already
+  // catches its own fetch errors, but this is the backstop: whatever
+  // happens above, the drawer (78vw wide, translucent — see #drawer)
+  // always closes instead of getting stuck open looking like a blank map.
+  try {
+    await loadCityData(cityId, false);
+  } finally {
+    setMenuOpen(false);
+  }
 }
 
 // Every non-locked row (Bangalore, plus whatever's been unlocked) switches
