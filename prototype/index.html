@@ -3623,6 +3623,20 @@ function resetNearMeForCitySwitch() {
   popOutRecenter();
 }
 
+// A topic filter (Art/Food/Money/...) chosen while browsing one city has
+// no guaranteed relevance to the next one — activeTopics is a plain global
+// Set that buildPin's applyTopicFilter() checks on every pin it creates
+// (see applyTopicFilter above), so leaving a filter on silently hid every
+// pin in the newly loaded city whenever none of them happened to match a
+// filter chosen for the OLD city's content. That reads as "the map is
+// empty," not "a filter is on," since nothing else about the UI changes
+// to explain why. Reset both the state and the chip's own visual toggle.
+function resetTopicFilterForCitySwitch() {
+  if (activeTopics.size === 0) return;
+  activeTopics.clear();
+  filterRowEl.querySelectorAll('.filter-pill.active').forEach(pill => pill.classList.remove('active'));
+}
+
 // `row` is the drawer's own .city-row element that was tapped — reused
 // directly rather than re-querying, since the caller already has it from
 // the click event.
@@ -3636,6 +3650,7 @@ async function switchToCity(cityId, cityName, row) {
   row.querySelector('.city-name').prepend(cityCurrentMarkEl); // move the single "you're here" mark, not clone it
   applyCityGeometry(ALL_CITY_BOUNDS[cityId]);
   resetNearMeForCitySwitch();
+  resetTopicFilterForCitySwitch();
   if (backdropEl.classList.contains('open')) closeSheet();
   dismissArrow();
   clearCityPins();
