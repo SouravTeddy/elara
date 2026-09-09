@@ -24,6 +24,13 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!-- Only standard HTTPS via the OS's own networking (WKWebView fetch)
+	     — no bundled/proprietary encryption, no direct use of Apple's
+	     crypto APIs for anything of our own (e.g. local data encryption).
+	     Setting this explicitly means App Store Connect stops asking the
+	     encryption compliance question on every future build upload. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>
