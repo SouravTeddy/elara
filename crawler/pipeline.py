@@ -28,6 +28,16 @@ _EVENT_QUERIES = ["events in {city} today"]
 # actual headline — skip these domains entirely rather than crawl them.
 _GENERIC_LISTING_DOMAINS = {"district.in", "www.district.in"}
 
+# A single-event article describes one event. A page that yields MORE than
+# this many distinct events at once (bookmyshow.com/explore/events-today-*,
+# eventbrite.com/d/<region>/..., highape.com/<city>/dates/today,
+# chennaievent.com's bare homepage — all observed producing multiple event
+# rows that each pointed their "Source" link at that same generic page) is
+# a browse/listing page in practice, same failure mode _GENERIC_LISTING_DOMAINS
+# exists for, just on domains that aren't hardcoded above. This generalizes
+# that fix instead of chasing one aggregator domain at a time.
+_MAX_EVENTS_PER_LISTING_PAGE = 2
+
 
 def _is_generic_listing(url: str) -> bool:
     return urlparse(url).netloc.lower() in _GENERIC_LISTING_DOMAINS
@@ -190,6 +200,8 @@ def run_crawl_cycle(
                     continue
                 fetched += 1
                 events = extract_events_list(text, neighborhoods, anthropic_client, city_name)
+                if len(events) > _MAX_EVENTS_PER_LISTING_PAGE:
+                    continue
                 if events:
                     extracted += 1
 

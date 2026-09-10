@@ -1,8 +1,11 @@
 from __future__ import annotations
 import json
+import logging
 from dataclasses import dataclass
 
 from crawler.extract_events import TOPICS
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -91,4 +94,12 @@ def extract_news_item(
             topics=[t for t in data.get("topics", []) if t in TOPICS],
         )
     except Exception:
+        # Bare except-and-drop here used to be completely silent (no logger
+        # call at all) — that's exactly how a full day of the Anthropic
+        # account running out of credit balance went undetected: every
+        # extraction failed the same way, every cycle still "completed"
+        # with zero rows written, and nothing ever appeared in the logs to
+        # explain why. logger.exception ensures a failure mode like that
+        # (auth revoked, quota exhausted, schema drift) is always visible.
+        logger.exception("extract_news_item failed")
         return None

@@ -1202,6 +1202,13 @@
     <div class="drawer-legal-row">
       <a class="action-row subtle" id="privacyLink" href="https://uncoverroads.com/elara/privacy" target="_blank" rel="noopener noreferrer">Privacy</a>
       <a class="action-row subtle" id="termsLink" href="https://uncoverroads.com/elara/terms" target="_blank" rel="noopener noreferrer">TnC</a>
+      <!-- Tucked in with Privacy/TnC, not a primary action next to
+           Feedback — matches how most apps surface this (Settings > Account,
+           or the legal footer), just discoverable, not front-and-center.
+           device_id is passed via query param (see below) so the delete
+           page can pre-fill its input — the user never needs to see or
+           copy the raw id themselves. -->
+      <a class="action-row subtle" id="deleteDataLink" href="https://uncoverroads.com/elara/delete-account" target="_blank" rel="noopener noreferrer">Delete data</a>
     </div>
   </div>
 </div>
@@ -1479,7 +1486,9 @@ function timeAgo(iso) {
   if (diffMin < 1) return "just now";
   if (diffMin < 60) return diffMin + " min ago";
   const h = Math.round(diffMin / 60);
-  return h + "h ago";
+  if (h < 24) return h + "h ago";
+  const d = Math.round(h / 24);
+  return d + (d === 1 ? " day ago" : " days ago");
 }
 
 const FRESH_WINDOW_MS = 30 * 60 * 1000;   // one crawl cycle
@@ -1941,6 +1950,15 @@ document.getElementById('feedbackLink').addEventListener('click', () => track('f
 document.getElementById('aboutUsLink').addEventListener('click', () => track('about_us_click'));
 document.getElementById('privacyLink').addEventListener('click', () => track('privacy_click'));
 document.getElementById('termsLink').addEventListener('click', () => track('terms_click'));
+document.getElementById('deleteDataLink').addEventListener('click', () => track('delete_data_click'));
+
+// Passed through as a query param so the delete-account page (a separate
+// site — uncoverroads.com/elara/delete-account) can pre-fill its "Elara
+// device identifier" input on load — the user never sees or copies the raw
+// id themselves. That page needs its own matching change to actually read
+// ?device_id= and fill the field; this only carries the value there.
+document.getElementById('deleteDataLink').href =
+  'https://uncoverroads.com/elara/delete-account?device_id=' + encodeURIComponent(deviceId);
 // #sheetSrc's href/content are rewritten per-story inside openSheet, but
 // the element itself is never recreated — one listener here covers every
 // story, reading whichever item is currently open at click time.
@@ -2530,11 +2548,9 @@ function requestNearMeLocation() {
           return;
         }
         const finish = () => {
-          // Registered before flyTo kicks off, so it fires once this exact
-          // move settles — map.getBounds() inside revealNearbyMatching
-          // needs the DESTINATION viewport, not whatever's still on screen
-          // mid-flight.
-          map.once('moveend', () => revealNearbyMatching(REVEAL_ON_NEAR_ME));
+          // Every fetched pin is already on the map (see revealAllBatched)
+          // — near-me is now purely a camera move to the user's real
+          // position, nothing left to reveal on arrival.
           map.flyTo({ center: [longitude, latitude], zoom: 15, duration: 1200, essential: true });
           placeStillPawMarker(longitude, latitude);
           pawLastTrackedPos = { lng: longitude, lat: latitude };
@@ -2573,7 +2589,6 @@ function requestNearMeLocation() {
       if (matchedRow && !matchedRow.classList.contains('locked')) {
         const cityId = CITY_ID_FOR_NAME[matchedCity.id];
         const finish = () => {
-          map.once('moveend', () => revealNearbyMatching(REVEAL_ON_NEAR_ME));
           map.flyTo({ center: [longitude, latitude], zoom: 15, duration: 1200, essential: true });
         };
         if (activeCityId === cityId) {
@@ -2888,6 +2903,13 @@ function assignTopics(item) {
 }
 
 const activeTopics = new Set();
+// Selecting every pill should read the same as selecting none — "show me
+// everything" — not "only show items tagged with at least one of these 7."
+// Without this, an item with no derived topics at all (assignTopics found
+// no keyword/category match) vanishes the instant ANY filter is active,
+// even one where the user deliberately turned every pill on. That's the
+// exact empty-map state a Play Store reviewer screenshotted.
+const ALL_TOPICS_COUNT = filterRowEl.querySelectorAll('.filter-pill').length;
 
 // Same single-owner WAAPI approach as the points badge's glow-pop: the
 // scale overshoot and the background/color swap are one animation, not a
@@ -2909,7 +2931,8 @@ function playPillPop(pill, turningOn) {
 
 function applyTopicFilter(pin) {
   const topics = assignTopics(pin.item);
-  const visible = activeTopics.size === 0 || topics.some(t => activeTopics.has(t));
+  const noneOrAllSelected = activeTopics.size === 0 || activeTopics.size === ALL_TOPICS_COUNT;
+  const visible = noneOrAllSelected || topics.some(t => activeTopics.has(t));
   pin.outer.style.display = visible ? '' : 'none';
 }
 
@@ -3346,6 +3369,8 @@ function openSheet(item, pinOuterEl) {
   if (selectedPin) pinOuterEl.classList.add('selected');
   currentSheetItem = item;
   track('story_open', { story_id: item.id, category: item.category });
+  interactionsSinceTopup++;
+  maybeTopUpFeed();
 
   const CATEGORY_LABEL = { news: 'News', event: 'Event', business: 'Business', civic: 'Civic', crime: 'Crime', protest: 'News', traffic: 'News' };
   document.getElementById('sheetTag').textContent = (CATEGORY_LABEL[item.category] || 'News') + (item.neighborhood ? ' · ' + item.neighborhood.replace(/_/g, ' ') : '');
@@ -3436,9 +3461,7 @@ function fireBurst(origin) {
 // a dismiss and share this one path — but the animation depends on
 // whether this was a first-time read: the balloon-pop + confetti burst is
 // the "you earned something" moment, so a reopened already-read pin just
-// fades away flat instead. Closing the sheet (either animation) is also
-// the trigger for the next batch of pins to start revealing — see
-// REVEAL_ON_ENGAGE below.
+// fades away flat instead.
 function closeSheet() {
   if (selectedPin) { selectedPin.outer.classList.remove('selected'); selectedPin = null; }
   gsap.killTweensOf(sheetEl);
@@ -3453,7 +3476,6 @@ function closeSheet() {
   } else {
     gsap.to(sheetEl, { y: '120%', duration: 0.35, ease: 'power2.in' });
   }
-  revealCount(REVEAL_ON_ENGAGE);
   dismissArrow();
 }
 sheetEl.addEventListener('click', () => closeSheet());
@@ -3541,84 +3563,79 @@ sheetShareEl.addEventListener('click', async () => {
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && awaitingReturnFromSource) {
     awaitingReturnFromSource = false;
-    revealCount(REVEAL_ON_ENGAGE);
     dismissArrow();
   }
 });
 
-// Count-based reveal pacing — no ambient timer. Sitting idle on the map
-// reveals nothing, ever. New pins only appear in direct response to what
-// the user actually does: closing the sheet after tapping a pin (or
-// coming back from reading the source) surfaces a denser batch nearby,
-// panning into a genuinely empty area surfaces a batch there instead.
-const INITIAL_COUNT = 10;
-const REVEAL_ON_ENGAGE = 4;     // sheet closed / returned from source
-const REVEAL_ON_EMPTY_AREA = 6; // panned to a spot with nothing visible
+// Auto-reveal, batched — a new city's whole fetched page loads onto the
+// map on its own, in small waves, with no gating on user interaction.
+// (The old design withheld everything past the first 10 pins until the
+// user tapped/closed a pin or panned to empty space — "sitting idle
+// reveals nothing, ever" — which is exactly what made a freshly-opened
+// city look empty, including to a Play Store reviewer who just looked.)
+// A city can have more rows than one API page (Bangalore alone has 475
+// against a 200-row page size) — see maybeTopUpFeed, triggered by
+// openSheet's interaction counter, for paging in the rest.
+const BATCH_SIZE = 20;
+const BATCH_DELAY_MS = 180;
 let queue = [];
 
-// Pull whichever queued item will land inside the current viewport, so
-// reveals actually surface pins where the user is looking instead of
-// somewhere on the far side of the city. Falls back to the front of the
-// queue when nothing queued lands in view right now.
-function nextForViewport() {
-  const bounds = map.getBounds();
-  const idx = queue.findIndex(it => bounds.contains(it._pos));
-  if (idx !== -1) return queue.splice(idx, 1)[0];
-  return queue.shift();
-}
-function revealCount(n) {
+// Drains the whole queue in BATCH_SIZE waves, each staggered by the same
+// ~0.5-0.8s dots-bounce beat the old per-pin reveal used, with
+// BATCH_DELAY_MS between waves so a big page still cascades onto the map
+// rather than dumping every marker in one synchronous frame. Plain FIFO,
+// not viewport-prioritized — the whole queue gets revealed either way
+// (usually within a couple seconds), and the initial call fires while the
+// city-switch flyTo is still mid-flight, so "current viewport" wouldn't be
+// meaningful to sort by yet regardless.
+function revealAllBatched() {
   if (queue.length === 0) return;
   const batch = [];
-  for (let i = 0; i < n && queue.length > 0; i++) {
-    const item = nextForViewport();
+  for (let i = 0; i < BATCH_SIZE && queue.length > 0; i++) {
+    const item = queue.shift();
     const pin = buildPin(item, false);
     markers.push(pin);
     batch.push(pin);
-    setTimeout(() => resolveToActive(pin), 550 + Math.random() * 250); // deliberate ~0.5-0.8s dots-bounce beat
-  }
-  // Evaluate arrow candidates once the whole batch has had time to
-  // resolve to active pins, not per-pin — "closest of this batch."
-  if (batch.length) setTimeout(considerArrowCandidates, 900);
-}
-
-// Near-me is the one place a plain revealCount(n) isn't good enough: its
-// whole point is "show me what's actually around me," so silently
-// stopping at n raw reveals — some of which buildPin's own applyTopicFilter
-// call may immediately hide if a topic filter is active — could leave the
-// user staring at what looks like an empty patch of map right where they
-// are, even though real matching events sit a little further back in the
-// queue. This keeps pulling (same viewport-first priority as
-// nextForViewport, so it favors whatever's closest first) until either
-// `target` pins are actually VISIBLE near the user — in viewport AND not
-// hidden by the active filter — or the queue itself runs dry, so a narrow
-// filter (or a genuinely quiet spot) still surfaces everything that
-// actually exists instead of stopping short at an arbitrary count.
-const REVEAL_ON_NEAR_ME = 6;
-// A defensive ceiling for future, much larger queues, not a real constraint
-// today — Bangalore's whole queue is ~190 items post-launch, so a low cap
-// here (e.g. 60) could exhaust the scan budget hunting for a narrow
-// filter's matches before reaching ones that exist later in the queue,
-// defeating the entire point of this function.
-const REVEAL_NEAR_ME_SCAN_CAP = 300;
-function revealNearbyMatching(target) {
-  const bounds = map.getBounds();
-  let visibleMatches = markers.filter(p =>
-    bounds.contains(p.marker.getLngLat()) && p.outer.style.display !== 'none'
-  ).length;
-  if (visibleMatches >= target || queue.length === 0) return;
-
-  const batch = [];
-  let scanned = 0;
-  while (visibleMatches < target && queue.length > 0 && scanned < REVEAL_NEAR_ME_SCAN_CAP) {
-    const item = nextForViewport();
-    const pin = buildPin(item, false); // buildPin already calls applyTopicFilter internally
-    markers.push(pin);
-    batch.push(pin);
-    scanned++;
-    if (pin.outer.style.display !== 'none') visibleMatches++;
   }
   batch.forEach(pin => setTimeout(() => resolveToActive(pin), 550 + Math.random() * 250));
-  if (batch.length) setTimeout(considerArrowCandidates, 900);
+  if (queue.length > 0) {
+    setTimeout(revealAllBatched, BATCH_DELAY_MS);
+  } else {
+    setTimeout(considerArrowCandidates, 900);
+  }
+}
+
+// Pagination — one /city-feed call caps at CITY_FEED_PAGE_SIZE rows
+// server-side (main.py), and Bangalore alone already has 475 rows against
+// that 200-row page. cityFeedOffset/cityHasMorePages track the active
+// city's paging state; maybeTopUpFeed (called from openSheet) pages in the
+// next 200 once the user has engaged with enough of what's already
+// on-screen, rather than fetching everything up front regardless of city
+// size.
+const CITY_FEED_PAGE_SIZE = 200;
+const TOPUP_INTERACTION_THRESHOLD = 55;
+let cityFeedOffset = 0;
+let cityHasMorePages = false;
+let interactionsSinceTopup = 0;
+
+async function maybeTopUpFeed() {
+  if (!cityHasMorePages || interactionsSinceTopup < TOPUP_INTERACTION_THRESHOLD) return;
+  interactionsSinceTopup = 0;
+  const cityId = activeCityId; // captured — city may change before this resolves
+  try {
+    const res = await fetch(`${API}/city-feed?city=${cityId}&offset=${cityFeedOffset}`).then(r => r.json());
+    if (!Array.isArray(res) || cityId !== activeCityId) return; // stale response, city switched mid-fetch
+    res.forEach(item => {
+      const nb = neighborhoods.find(n => n.id === item.neighborhood);
+      item._pos = jitteredLatLng(nb || { citywide: true });
+      queue.push(item);
+    });
+    cityFeedOffset += res.length;
+    cityHasMorePages = res.length === CITY_FEED_PAGE_SIZE;
+    revealAllBatched();
+  } catch (err) {
+    console.error(`[maybeTopUpFeed] failed to fetch more for "${cityId}":`, err);
+  }
 }
 
 // Fetches one city's neighborhoods + feed and populates markers/queue —
@@ -3644,15 +3661,23 @@ async function loadCityData(cityId, isInitial) {
       throw new Error(`city-feed for "${cityId}" returned non-array: ${JSON.stringify(feedRes).slice(0, 200)}`);
     }
     const allEvents = feedRes.sort(() => Math.random() - 0.5);
-    // Precompute every item's target position up front so the reveal queue
-    // can prioritize by current viewport before the pin DOM exists.
+    // Precompute every item's target position up front, before any pin DOM
+    // exists.
     allEvents.forEach(item => {
       const nb = neighborhoods.find(n => n.id === item.neighborhood);
       item._pos = jitteredLatLng(nb || { citywide: true });
     });
-    const initialCount = Math.min(INITIAL_COUNT, allEvents.length);
-    queue = allEvents.slice(initialCount);
-    markers = allEvents.slice(0, initialCount).map(item => buildPin(item, true));
+    // First batch lands instantly active (no dots-loading beat) so the map
+    // reads as already-populated the moment it appears — the cascading
+    // pop-in animation is for everything AFTER that first screenful, not
+    // the first impression itself.
+    const firstBatch = allEvents.slice(0, BATCH_SIZE);
+    queue = allEvents.slice(BATCH_SIZE);
+    markers = firstBatch.map(item => buildPin(item, true));
+    cityFeedOffset = allEvents.length;
+    cityHasMorePages = allEvents.length === CITY_FEED_PAGE_SIZE;
+    interactionsSinceTopup = 0;
+    revealAllBatched(); // cascades the rest of this page in, in waves
   } catch (err) {
     // Caught here, not left to reject — a broken fetch for one city
     // should still leave the app in a clean, interactive state (empty map,
@@ -3676,13 +3701,11 @@ function clearCityPins() {
 
 // initReveal's listeners are global map-level hooks, not per-city state —
 // registering them again on every switchToCity would stack duplicate
-// 'moveend' handlers (each firing its own revealCount, compounding every
-// switch), so this runs exactly once, at startup, regardless of how many
-// times the active city changes afterward.
+// 'moveend' handlers (each firing its own dismissArrow check, compounding
+// every switch), so this runs exactly once, at startup, regardless of how
+// many times the active city changes afterward.
 function initReveal() {
-  // A pin tap only opens the sheet and dismisses the arrow — the reveal
-  // itself is deferred to closeSheet()/the source-return handler, so new
-  // pins don't start popping in behind the sheet while it's still open.
+  // A pin tap opens the sheet and dismisses the arrow.
   map.getContainer().addEventListener('click', (e) => {
     if (e.target.closest('.pin-el')) dismissArrow();
   }, true);
@@ -3690,12 +3713,10 @@ function initReveal() {
   map.on('moveend', () => {
     const bounds = map.getBounds();
     const visibleCount = markers.filter(p => bounds.contains(p.marker.getLngLat())).length;
-    // Landing somewhere with nothing currently visible is "a new area" —
-    // both the reveal-more trigger and the arrow-dismiss trigger.
-    if (visibleCount === 0) {
-      dismissArrow();
-      revealCount(REVEAL_ON_EMPTY_AREA);
-    }
+    // Landing somewhere with nothing currently visible dismisses a
+    // still-pointing arrow — everything's already on the map now, so
+    // there's nothing left to reveal here.
+    if (visibleCount === 0) dismissArrow();
   });
 }
 

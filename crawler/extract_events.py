@@ -1,6 +1,9 @@
 from __future__ import annotations
 import json
+import logging
 from dataclasses import dataclass
+
+logger = logging.getLogger(__name__)
 
 # Map topic-filter tags — independent of `category`. Keep this list in sync
 # with the filter pills in prototype/index.html (data-topic attributes).
@@ -68,4 +71,8 @@ def extract_events_list(
             for item in data
         ]
     except Exception:
+        # See the matching comment in extract_news.py — this used to be a
+        # fully silent except-and-drop, which is exactly what hid the
+        # Anthropic account running out of credit balance for a full day.
+        logger.exception("extract_events_list failed")
         return []

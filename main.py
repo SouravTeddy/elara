@@ -5,6 +5,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
 import anthropic
+from apscheduler.events import EVENT_JOB_ERROR, EVENT_JOB_MISSED
 from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
 from fastapi import FastAPI, Query, Request
@@ -14,12 +15,23 @@ from postgrest.exceptions import APIError
 from pydantic import BaseModel
 
 from city.gazetteer import load_neighborhoods
+from crawler.retention import prune_stale_events
 from crawler.scheduler import register_crawl_jobs
 from db.supabase_client import get_supabase_client
 from share import render_share_page
 from share_image import render_share_image
 
 load_dotenv()
+
+# Without this, every logger.info() call in this file and crawler/ (including
+# the "Crawl complete for %s" line that should print after every scheduled
+# run) is silently dropped — Python's root logger has no handler by default,
+# so anything below WARNING never reaches Railway's captured output at all.
+# Discovered while trying to diagnose why the crawl scheduler's second cycle
+# never fired: the historical logs had zero scheduler-related lines in
+# either direction, working or broken, because nothing below an actual
+# unhandled exception was ever being recorded in the first place.
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +89,39 @@ async def lifespan(app: FastAPI):
         serper_api_key=serper_api_key,
         interval_minutes=4 * 60,
     )
+    if supabase_client is not None:
+        # Elara is a live-news map, not an archive — Google Play's rejection
+        # specifically flagged static/stale content, and Bangalore alone had
+        # accumulated 9-10 day old rows before this existed. Runs on the
+        # same 4h cadence as the crawl jobs (cheap DELETE, no reason to
+        # space it out further) and next_run_time=now so the existing
+        # backlog gets cleaned up on this deploy, not 4 hours from now —
+        # same reasoning as register_crawl_jobs's own next_run_time fix.
+        _scheduler.add_job(
+            prune_stale_events,
+            trigger="interval",
+            minutes=4 * 60,
+            id="prune_stale_events",
+            kwargs={"supabase_client": supabase_client},
+            replace_existing=True,
+            next_run_time=datetime.now(),
+        )
+    # A scheduled job errors independently of anything inside run_crawl_cycle
+    # itself (that function already catches and logs its own per-item
+    # failures) — this catches failures in the job dispatch mechanism itself,
+    # plus EVENT_JOB_MISSED, which fires if a job's next run was skipped
+    # entirely (e.g. still "running" under max_instances=1). Neither was
+    # being observed before; the credit-balance outage that actually
+    # explained the last stall was found by testing the API key directly,
+    # not from anything the scheduler itself reported — this closes that gap.
+    def _log_scheduler_event(event):
+        job_id = getattr(event, "job_id", "?")
+        if event.code == EVENT_JOB_MISSED:
+            logger.warning("Scheduled job missed: %s (scheduled for %s)", job_id, event.scheduled_run_time)
+        else:
+            logger.error("Scheduled job errored: %s", job_id, exc_info=event.exception)
+    _scheduler.add_listener(_log_scheduler_event, EVENT_JOB_ERROR | EVENT_JOB_MISSED)
+
     if not _scheduler.running:
         _scheduler.start()
 
@@ -132,8 +177,36 @@ def health() -> dict:
     return {"status": "ok"}
 
 
+@app.get("/debug/scheduler")
+def debug_scheduler() -> dict:
+    # Temporary introspection endpoint added while diagnosing the crawl
+    # scheduler silently missing its second scheduled cycle after the
+    # next_run_time=now fix made the first cycle fire correctly. Exposes
+    # each job's next_run_time and pending state directly from the live
+    # BackgroundScheduler instance so we don't have to guess from logs.
+    return {
+        "scheduler_running": _scheduler.running,
+        "jobs": [
+            {
+                "id": job.id,
+                "next_run_time": job.next_run_time.isoformat() if job.next_run_time else None,
+                "pending": job.pending,
+            }
+            for job in _scheduler.get_jobs()
+        ],
+    }
+
+
+_CITY_FEED_PAGE_SIZE = 200
+
+
 @app.get("/city-feed")
-def city_feed(city: str = Query(...)) -> list[dict]:
+def city_feed(city: str = Query(...), offset: int = Query(0, ge=0)) -> list[dict]:
+    # Bangalore alone already has 475 rows — well past one page — so the
+    # frontend needs real pagination (offset), not just a bigger limit.
+    # It fetches page 0 on city load and pages in more once the user has
+    # engaged with enough of what's already on screen (see openSheet's
+    # interaction counter in prototype/index.html).
     supabase = get_supabase_client()
     if supabase is None:
         return []
@@ -142,7 +215,7 @@ def city_feed(city: str = Query(...)) -> list[dict]:
         .select("*")
         .eq("city", city)
         .order("fetched_at", desc=True)
-        .limit(200)
+        .range(offset, offset + _CITY_FEED_PAGE_SIZE - 1)
         .execute()
     )
     return response.data
@@ -219,6 +292,7 @@ _KNOWN_EVENT_TYPES = {
     "story_open", "source_click", "topic_filter_toggle", "near_me_used",
     "points_panel_open", "unlock_cta_click", "menu_open",
     "copy_app_link_click", "privacy_click", "terms_click", "onboarding_city_selected",
+    "delete_data_click",
 }
 
 SHARE_NEWS_POINTS = 10
