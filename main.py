@@ -37,12 +37,19 @@ logger = logging.getLogger(__name__)
 
 _scheduler = BackgroundScheduler()
 
-# All 7 cities on the same 4-hour cadence ahead of store review/launch —
-# the earlier split (Bangalore every 4h, the other 6 at 12h since they had
+# All 7 cities on the same cadence ahead of store review/launch — the
+# earlier split (Bangalore every 4h, the other 6 at 12h since they had
 # "no real usage yet") left Mumbai/Delhi/Chennai/Hyderabad thin enough
 # that a reviewer choosing one as their free home city during onboarding
 # could land on an empty map. Revisit splitting this again once there's
 # real per-city traffic data to justify it.
+# Dropped from every 4h to twice a day (12h) — 7 cities x every 4h was
+# burning through the Anthropic credit balance fast (this exact scenario
+# already caused one full day of silent zero-writes once credits ran out
+# — see crawler/extract_news.py/extract_events.py's exception logging,
+# added after that incident). Twice daily still comfortably beats the
+# 2-day retention window (crawler/retention.py) and Google Play's
+# staleness bar, just at a third of the API spend.
 # register_crawl_jobs forces next_run_time=now for each job (see its own
 # comment in crawler/scheduler.py) — the assumption that IntervalTrigger
 # fires immediately on registration by default turned out to be wrong,
@@ -87,20 +94,20 @@ async def lifespan(app: FastAPI):
         supabase_client=supabase_client,
         anthropic_client=anthropic_client,
         serper_api_key=serper_api_key,
-        interval_minutes=4 * 60,
+        interval_minutes=12 * 60,
     )
     if supabase_client is not None:
         # Elara is a live-news map, not an archive — Google Play's rejection
         # specifically flagged static/stale content, and Bangalore alone had
         # accumulated 9-10 day old rows before this existed. Runs on the
-        # same 4h cadence as the crawl jobs (cheap DELETE, no reason to
+        # same cadence as the crawl jobs (cheap DELETE, no reason to
         # space it out further) and next_run_time=now so the existing
         # backlog gets cleaned up on this deploy, not 4 hours from now —
         # same reasoning as register_crawl_jobs's own next_run_time fix.
         _scheduler.add_job(
             prune_stale_events,
             trigger="interval",
-            minutes=4 * 60,
+            minutes=12 * 60,
             id="prune_stale_events",
             kwargs={"supabase_client": supabase_client},
             replace_existing=True,
