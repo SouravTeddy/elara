@@ -1,7 +1,7 @@
 from __future__ import annotations
 import hashlib
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
@@ -169,6 +169,16 @@ def run_crawl_cycle(
                     "source_language": item.source_language,
                     "dedupe_key": _news_dedupe_key(result.link),
                     "topics": item.topics,
+                    # Explicit, not left to a DB default — a default only
+                    # applies on INSERT, so upserting an already-seen
+                    # dedupe_key (search keeps resurfacing the same URL
+                    # across cycles) silently left fetched_at frozen at
+                    # whenever the story was FIRST discovered, sometimes
+                    # over a week earlier. That made a story the crawler is
+                    # actively re-confirming as current news display as
+                    # stale, and made it a target for the 2-day retention
+                    # prune (crawler/retention.py) even while still live.
+                    "fetched_at": datetime.now(timezone.utc).isoformat(),
                 }
                 if supabase_client is not None:
                     _write_row(supabase_client, row)
@@ -219,6 +229,10 @@ def run_crawl_cycle(
                         "source_language": "English",
                         "dedupe_key": _dedupe_key(result.link, event.headline),
                         "topics": event.topics,
+                        # See the matching comment on the news-path row —
+                        # explicit fetched_at so a re-upserted dedupe_key
+                        # doesn't freeze at its first-discovery date.
+                        "fetched_at": datetime.now(timezone.utc).isoformat(),
                     }
                     if supabase_client is not None:
                         _write_row(supabase_client, row)
