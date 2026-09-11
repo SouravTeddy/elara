@@ -41,4 +41,15 @@
          is what actually gates the runtime prompt on some Android versions. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+
+    <!-- Requesting location permissions without this makes the manifest
+         merger implicitly assume the app REQUIRES GPS/location hardware
+         (required="true" by default), filtering Elara out of the Play
+         Store catalog for any device without it — near-me is optional,
+         the app works fully without it, so both are explicitly marked
+         not required. This is what caused Play Console's "no longer
+         supports 6 devices" warning on the first upload with location
+         permissions added. -->
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 </manifest>
