@@ -10,7 +10,7 @@ from apscheduler.schedulers.background import BackgroundScheduler
 from dotenv import load_dotenv
 from fastapi import FastAPI, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 from postgrest.exceptions import APIError
 from pydantic import BaseModel
 
@@ -177,6 +177,23 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+
+# An unhandled exception propagating past this point bypasses CORSMiddleware
+# entirely — it wraps the app, but only gets a chance to attach headers to a
+# response that actually comes back through it, not to an ASGI-level
+# exception. That's exactly how a genuine backend failure (e.g. the
+# HTTP/2-to-Supabase ConnectionTerminated error this was added after) ends
+# up in the browser console as a confusing "blocked by CORS policy" message
+# instead of the real 500 — the fetch fails before any CORS header was ever
+# attached, and the browser can't tell the difference. Registering a
+# catch-all handler converts any unhandled exception into a normal response
+# BEFORE it leaves the routing layer, so CORSMiddleware sees a real response
+# and attaches the header correctly regardless of what actually broke.
+@app.exception_handler(Exception)
+async def _unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.exception("Unhandled exception on %s %s", request.method, request.url.path)
+    return JSONResponse(status_code=500, content={"detail": "Internal server error"})
 
 
 @app.get("/health")

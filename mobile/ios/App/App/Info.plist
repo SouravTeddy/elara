@@ -31,6 +31,13 @@
 	     encryption compliance question on every future build upload. -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- Required for navigator.geolocation (the near-me feature) to work at
+	     all — without this key present, WKWebView denies any geolocation
+	     request outright, with no system permission prompt ever shown
+	     (the same underlying gap just found on Android's manifest, missing
+	     ACCESS_FINE_LOCATION/ACCESS_COARSE_LOCATION). -->
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Elara uses your location to show you news and events happening near you.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

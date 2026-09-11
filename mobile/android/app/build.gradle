@@ -9,6 +9,13 @@ if (keystorePropertiesFile.exists()) {
 android {
     namespace = "com.uncoverroadsapp.elara"
     compileSdk = rootProject.ext.compileSdkVersion
+    // BuildConfig generation is opt-in since AGP 8 — without this,
+    // MainActivity's BuildConfig.DEBUG reference (used to gate WebView
+    // debugging to debug builds only, never the Play Store release) fails
+    // to compile with "cannot find symbol variable BuildConfig".
+    buildFeatures {
+        buildConfig true
+    }
     defaultConfig {
         applicationId "com.uncoverroadsapp.elara"
         minSdkVersion rootProject.ext.minSdkVersion

@@ -32,4 +32,13 @@
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Required for navigator.geolocation (the near-me feature) to work at
+         all inside the WebView. Capacitor's BridgeActivity already wires up
+         the WebView's onGeolocationPermissionsShowPrompt bridge — without
+         these declared here, though, there's no OS-level permission to
+         request, so getCurrentPosition() silently never prompts and never
+         resolves. Both declared (not just FINE) since ACCESS_COARSE_LOCATION
+         is what actually gates the runtime prompt on some Android versions. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
 </manifest>
