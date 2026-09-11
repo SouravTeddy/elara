@@ -3479,6 +3479,19 @@ function fireBurst(origin) {
     disableForReducedMotion: true,
   });
 }
+// canvas-confetti animates via requestAnimationFrame, which browsers pause
+// entirely while the page is hidden — awardShareBonus below fires a burst
+// and then immediately calls navigator.share(), which backgrounds the
+// WebView for the native OS share sheet almost instantly. The burst was
+// only a tick or two into its animation, so it freezes mid-flight instead
+// of settling, and with no code watching for the page coming back, that
+// frozen canvas just sits there stuck until a full reload. Not
+// share-specific — any backgrounding mid-burst (a call, a notification,
+// switching apps) hits the same freeze, so this resets on visibilitychange
+// generally rather than only around the share flow.
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && typeof confetti !== 'undefined') confetti.reset();
+});
 
 // Tapping the card itself and tapping outside it (the backdrop) are both
 // a dismiss and share this one path — but the animation depends on
