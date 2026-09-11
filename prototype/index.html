@@ -1481,16 +1481,6 @@ function sizeForZoom(z, minZ, maxZ) {
 function strokeForSize(px) {
   return 3.6 - (px - 13) / (46 - 13) * 1.4;
 }
-function timeAgo(iso) {
-  const diffMin = Math.round((Date.now() - new Date(iso).getTime()) / 60000);
-  if (diffMin < 1) return "just now";
-  if (diffMin < 60) return diffMin + " min ago";
-  const h = Math.round(diffMin / 60);
-  if (h < 24) return h + "h ago";
-  const d = Math.round(h / 24);
-  return d + (d === 1 ? " day ago" : " days ago");
-}
-
 const FRESH_WINDOW_MS = 30 * 60 * 1000;   // one crawl cycle
 const AGED_WINDOW_MS = 24 * 60 * 60 * 1000; // older than a day reads as "aged"
 const READ_KEY = 'elara_read_pins';
@@ -2653,7 +2643,22 @@ scheduleAmbientCycle();
 // so the next permission request only ever happens from a deliberate tap,
 // never as a surprise mid-load.
 (async () => {
-  if (!isNearMeGranted() || !(navigator.permissions && navigator.permissions.query)) return;
+  if (!isNearMeGranted()) return;
+  // The native app has no "Allow Once" concept the way a mobile browser
+  // does — Android's runtime permission, once granted to the app, stays
+  // granted across launches until revoked in system settings. The
+  // Permissions API query below exists for that browser-only nuance, and
+  // it's been observed reporting 'prompt' inside this WebView even when
+  // the real OS permission was already granted — silently defeating the
+  // auto-retrigger on every single reload and forcing a manual re-tap
+  // every time. Skip the query entirely for the native app and trust our
+  // own prior successful grant directly instead.
+  if (_isNativeApp) {
+    nearMeAutoSilent = true;
+    requestNearMeLocation();
+    return;
+  }
+  if (!(navigator.permissions && navigator.permissions.query)) return;
   try {
     const status = await navigator.permissions.query({ name: 'geolocation' });
     nearMeAutoSilent = status.state === 'granted';
@@ -3061,6 +3066,24 @@ function classify(item) {
   return { fresh: age < FRESH_WINDOW_MS, aged: age > AGED_WINDOW_MS };
 }
 
+// A specific "X mins/hours ago" reads as precise, but with the crawler on
+// a slow cadence, duplicate coverage of the same real story (different
+// source, different fetched_at) can sit right next to each other on the
+// map — tap what looks like the fresh one and land on an older duplicate
+// instead, and a specific number makes that read as "the timestamp is
+// wrong" rather than "you tapped a different pin than you meant to". This
+// reuses classify()'s own fresh/aged — the exact same check that decides
+// the pin's fire-mark icon — so "Latest" can never disagree with whether
+// the pin that was actually tapped showed fire or not. Revisit once the
+// crawler runs often enough (see FRESH_WINDOW_MS) that a specific time is
+// worth showing again.
+function freshnessLabel(item) {
+  const { fresh, aged } = classify(item);
+  if (fresh) return 'Latest';
+  if (aged) return 'Old';
+  return 'Today';
+}
+
 function buildPin(item, revealedNow) {
   const id = item.id;
   const outer = document.createElement('div');
@@ -3374,7 +3397,7 @@ function openSheet(item, pinOuterEl) {
 
   const CATEGORY_LABEL = { news: 'News', event: 'Event', business: 'Business', civic: 'Civic', crime: 'Crime', protest: 'News', traffic: 'News' };
   document.getElementById('sheetTag').textContent = (CATEGORY_LABEL[item.category] || 'News') + (item.neighborhood ? ' · ' + item.neighborhood.replace(/_/g, ' ') : '');
-  document.getElementById('sheetTs').textContent = timeAgo(item.fetched_at);
+  document.getElementById('sheetTs').textContent = freshnessLabel(item);
   document.getElementById('sheetTitle').textContent = item.headline;
   document.getElementById('sheetSub').textContent = item.subtitle;
   const sheetSrcEl = document.getElementById('sheetSrc');
