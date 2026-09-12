@@ -43,13 +43,14 @@ _scheduler = BackgroundScheduler()
 # that a reviewer choosing one as their free home city during onboarding
 # could land on an empty map. Revisit splitting this again once there's
 # real per-city traffic data to justify it.
-# Dropped from every 4h to twice a day (12h) — 7 cities x every 4h was
-# burning through the Anthropic credit balance fast (this exact scenario
-# already caused one full day of silent zero-writes once credits ran out
-# — see crawler/extract_news.py/extract_events.py's exception logging,
-# added after that incident). Twice daily still comfortably beats the
-# 2-day retention window (crawler/retention.py) and Google Play's
-# staleness bar, just at a third of the API spend.
+# Dropped further to once a day (24h) — first cut to twice daily (12h)
+# from every 4h to control Anthropic API spend (7 cities x every 4h was
+# burning through the credit balance fast enough to cause a full day of
+# silent zero-writes once — see crawler/extract_news.py/extract_events.py's
+# exception logging, added after that incident); this cuts it again. Still
+# comfortably inside the 2-day retention window (crawler/retention.py) and
+# Google Play's staleness bar — each story gets a full day before its
+# fetched_at ages toward the prune cutoff, not right up against it.
 # register_crawl_jobs forces next_run_time=now for each job (see its own
 # comment in crawler/scheduler.py) — the assumption that IntervalTrigger
 # fires immediately on registration by default turned out to be wrong,
@@ -94,7 +95,7 @@ async def lifespan(app: FastAPI):
         supabase_client=supabase_client,
         anthropic_client=anthropic_client,
         serper_api_key=serper_api_key,
-        interval_minutes=12 * 60,
+        interval_minutes=24 * 60,
     )
     if supabase_client is not None:
         # Elara is a live-news map, not an archive — Google Play's rejection
@@ -107,7 +108,7 @@ async def lifespan(app: FastAPI):
         _scheduler.add_job(
             prune_stale_events,
             trigger="interval",
-            minutes=12 * 60,
+            minutes=24 * 60,
             id="prune_stale_events",
             kwargs={"supabase_client": supabase_client},
             replace_existing=True,
