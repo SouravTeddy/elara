@@ -462,22 +462,42 @@ def track_event(event: TrackEvent) -> dict:
         unlocked_count += 1
 
     elif event.event_type == "share_news":
-        # +10 once per (device, story) — otherwise repeatedly hitting the
-        # share sheet on the same story would farm unlimited points.
+        # +10 once per (device, story) — enforced atomically by a partial
+        # unique index on (device_id, story_id) WHERE event_type=
+        # 'share_news' (db/migrations/001_atomic_share_dedup.sql), not a
+        # check-then-insert race. The old SELECT-then-conditionally-INSERT
+        # pattern let concurrent/rapid-fire taps on Share all pass the
+        # "already shared?" check before any of them finished writing —
+        # confirmed via 10 truly concurrent requests all returning "ok"
+        # instead of 9 being correctly rejected, i.e. an unlimited
+        # points-farming exploit. Inserting the event row FIRST and
+        # catching the unique-violation makes Postgres itself the single
+        # source of truth: at most one concurrent request can ever win.
         story_id = event.metadata.get("story_id")
         if not story_id:
             return {"status": "rejected", "reason": "missing_story_id", "points": points, "unlocked_count": unlocked_count}
-        already_shared = (
-            supabase.table("app_events")
-            .select("id", count="exact")
-            .eq("device_id", event.device_id)
-            .eq("event_type", "share_news")
-            .contains("metadata", {"story_id": story_id})
-            .execute()
-        )
-        if (already_shared.count or 0) > 0:
-            return {"status": "rejected", "reason": "already_shared", "points": points, "unlocked_count": unlocked_count}
+        try:
+            supabase.table("app_events").insert({
+                "device_id": event.device_id,
+                "event_type": "share_news",
+                "metadata": event.metadata,
+                "story_id": story_id,
+            }).execute()
+        except APIError as e:
+            if e.code == "23505":
+                return {"status": "rejected", "reason": "already_shared", "points": points, "unlocked_count": unlocked_count}
+            raise
         points += SHARE_NEWS_POINTS
+        user_row = {
+            "device_id": event.device_id,
+            "points": points,
+            "unlocked_count": unlocked_count,
+            "last_seen": datetime.now(timezone.utc).isoformat(),
+        }
+        if event.city is not None:
+            user_row["city"] = event.city
+        supabase.table("app_users").upsert(user_row, on_conflict="device_id").execute()
+        return {"status": "ok", "points": points, "unlocked_count": unlocked_count}
 
     user_row = {
         "device_id": event.device_id,

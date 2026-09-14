@@ -1978,6 +1978,35 @@ function referralLink() {
     : `${CANONICAL_APP_URL}/?ref=${deviceId}`;
 }
 
+// Plain navigator.share() doesn't work inside a Capacitor-wrapped Android
+// WebView the way it does in a real mobile browser tab — the app only had
+// @capacitor/app and @capacitor/browser installed, no @capacitor/share, so
+// navigator.share was silently unavailable there and every share silently
+// fell through to a clipboard copy instead of the native WhatsApp/Instagram/
+// etc share sheet users see on the plain website. @capacitor/share (added
+// alongside this) exposes the real native share sheet on both platforms via
+// window.Capacitor.Plugins.Share — no bundler needed, Capacitor's runtime
+// injects it directly since this app has no build step. Falls back to
+// navigator.share (real browsers) then a plain clipboard copy (anything
+// else) exactly like before.
+async function shareContent({ title, text, url }) {
+  if (_isNativeApp && window.Capacitor?.Plugins?.Share) {
+    try {
+      await window.Capacitor.Plugins.Share.share({ title, text, url, dialogTitle: title });
+      return;
+    } catch (e) { return; } // user cancelled the native share sheet — not an error
+  }
+  if (navigator.share) {
+    try { await navigator.share({ title, text, url }); }
+    catch (e) { /* user cancelled the share sheet — not an error */ }
+    return;
+  }
+  if (navigator.clipboard) {
+    try { await navigator.clipboard.writeText(url); }
+    catch (e) { /* clipboard write can fail without a user gesture in some contexts — silently no-op */ }
+  }
+}
+
 function openInvitePopup() {
   track('share_app_click');
   inviteBackdropEl.classList.add('open');
@@ -2001,18 +2030,11 @@ document.getElementById('inviteCloseBtn').addEventListener('click', closeInviteP
 inviteBackdropEl.addEventListener('click', closeInvitePopup);
 
 document.getElementById('inviteShareBtn').addEventListener('click', async () => {
-  const shareData = {
+  await shareContent({
     title: 'Elara',
     text: "You and I both get 50 pts if you open Elara from my link — live local news & events on a map, no login needed.",
     url: referralLink(),
-  };
-  if (navigator.share) {
-    try { await navigator.share(shareData); }
-    catch (e) { /* user cancelled the share sheet — not an error */ }
-  } else if (navigator.clipboard) {
-    try { await navigator.clipboard.writeText(shareData.url); }
-    catch (e) { /* clipboard write can fail without a user gesture in some contexts — silently no-op */ }
-  }
+  });
 });
 
 document.getElementById('inviteCopyBtn').addEventListener('click', async () => {
@@ -3588,13 +3610,7 @@ sheetShareEl.addEventListener('click', async () => {
   const r = sheetShareEl.getBoundingClientRect();
   awardShareBonus({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, currentSheetItem.id);
 
-  if (navigator.share) {
-    try { await navigator.share({ title: currentSheetItem.headline, url: shareUrl }); }
-    catch (e) { /* user cancelled the share sheet — not an error */ }
-  } else if (navigator.clipboard) {
-    try { await navigator.clipboard.writeText(shareUrl); }
-    catch (e) { /* clipboard write can fail without a user gesture in some contexts — silently no-op */ }
-  }
+  await shareContent({ title: currentSheetItem.headline, url: shareUrl });
 });
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && awaitingReturnFromSource) {
