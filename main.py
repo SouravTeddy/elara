@@ -339,6 +339,7 @@ class MigrateRequest(BaseModel):
     device_id: str
     points: int
     unlocked_count: int
+    platform: str | None = None  # 'ios' | 'android' | 'web', from Capacitor.getPlatform()
 
 
 def _referral_credits_count(supabase, device_id: str) -> int:
@@ -379,12 +380,15 @@ def migrate_local_state(req: MigrateRequest) -> dict:
     points = max(0, min(req.points, COST_LADDER[-1]))  # sanity-clamp an implausible pre-existing value
     unlocked_count = max(0, min(req.unlocked_count, len(COST_LADDER)))
     try:
-        supabase.table("app_users").insert({
+        insert_row = {
             "device_id": req.device_id,
             "points": points,
             "unlocked_count": unlocked_count,
             "last_seen": datetime.now(timezone.utc).isoformat(),
-        }).execute()
+        }
+        if req.platform:
+            insert_row["platform"] = req.platform
+        supabase.table("app_users").insert(insert_row).execute()
     except APIError as e:
         # Two /migrate calls for the same brand-new device landing close
         # enough together both pass the existence check above before
@@ -421,6 +425,7 @@ class TrackEvent(BaseModel):
     device_id: str
     event_type: str
     city: str | None = None
+    platform: str | None = None  # 'ios' | 'android' | 'web', from Capacitor.getPlatform()
     metadata: dict = {}
 
 
@@ -496,6 +501,8 @@ def track_event(event: TrackEvent) -> dict:
         }
         if event.city is not None:
             user_row["city"] = event.city
+        if event.platform:
+            user_row["platform"] = event.platform
         supabase.table("app_users").upsert(user_row, on_conflict="device_id").execute()
         return {"status": "ok", "points": points, "unlocked_count": unlocked_count}
 
@@ -507,6 +514,8 @@ def track_event(event: TrackEvent) -> dict:
     }
     if event.city is not None:
         user_row["city"] = event.city
+    if event.platform:
+        user_row["platform"] = event.platform
     supabase.table("app_users").upsert(user_row, on_conflict="device_id").execute()
 
     supabase.table("app_events").insert({

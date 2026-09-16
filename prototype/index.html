@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Elara — prototype</title>
-<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
@@ -51,7 +51,11 @@
   /* tint removed per feedback — plain Positron now, closer to stock Google Maps */
 
   #topbar {
-    position: absolute; top: 16px; left: 16px; right: 16px; z-index: 5;
+    /* env(safe-area-inset-top) is 0 unless the viewport meta tag declares
+       viewport-fit=cover — without both together, this sits right under
+       (Dynamic Island devices) or behind (notched ones) the hardware
+       cutout, invisible/unreadable rather than just "a bit high". */
+    position: absolute; top: calc(16px + env(safe-area-inset-top)); left: 16px; right: 16px; z-index: 5;
     display: flex; align-items: center; justify-content: flex-end;
     pointer-events: none;
   }
@@ -60,7 +64,15 @@
      rather than a plain rounded pill that doesn't match anything else in
      the app. */
   .chip {
-    position: fixed; top: 14px; left: 50%; transform: translateX(-50%) rotate(-2deg); z-index: 5;
+    /* See #topbar's comment on env(safe-area-inset-top) — same fix, same
+       reason (the reported bug: city name sitting under the Dynamic
+       Island on iPhone 17 Pro). */
+    /* top matches the hamburger/points-badge's shared vertical center
+       (both 44px circles at top:16px) — the chip itself is shorter
+       (~31px, padding + a 15px line), so its own top needs to sit lower
+       than 16px for the two rows to actually look aligned rather than
+       just sharing the same top edge. */
+    position: fixed; top: calc(22px + env(safe-area-inset-top)); left: 50%; transform: translateX(-50%) rotate(-2deg); z-index: 5;
     pointer-events: auto; cursor: pointer;
     display: flex; align-items: center; gap: 6px;
     background: #fffdf8; border: 1.5px solid var(--pin-ink);
@@ -287,7 +299,11 @@
        under the badge's x-range (e.g. "Tech" at a common phone width)
        visually touched it. 68px clears the badge's bottom edge with an
        8px gap, same spacing convention used elsewhere in this file. */
-    position: fixed; top: 68px; left: 0; right: 0; z-index: 5;
+    /* See #topbar's comment on env(safe-area-inset-top) — the badge this
+       68px is measured from shifted down by the same safe-area amount,
+       so this has to move with it or the gap collapses on notched/Dynamic
+       Island devices. */
+    position: fixed; top: calc(68px + env(safe-area-inset-top)); left: 0; right: 0; z-index: 5;
     display: flex; gap: 8px; padding: 0 16px;
     /* justify-content:center was tried here to avoid dead space on wide
        desktop windows, but on a real phone — where the 7 pills genuinely
@@ -576,7 +592,11 @@
      taps (see .drawer/.drawer * pointer-events below), so the empty space
      between rows never blocks a map drag. */
   #hamBtn {
-    position: fixed; top: 10px; left: 14px; z-index: 20;
+    /* See #topbar's comment on env(safe-area-inset-top) — same fix. Was
+       top:10px (topbar/the points badge is 16px) — both are 44px circles,
+       so matching this to 16px lines their centers up instead of just
+       their top edges being 6px apart. */
+    position: fixed; top: calc(16px + env(safe-area-inset-top)); left: 14px; z-index: 20;
     width: 44px; height: 44px; display: flex; align-items: center; justify-content: center;
     cursor: pointer; transition: left 0.32s cubic-bezier(.32,.9,.4,1);
   }
@@ -1389,6 +1409,12 @@
 // ones. window.Capacitor is injected by the native runtime itself before
 // this script runs, so it's never present in an ordinary browser tab.
 const _isNativeApp = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+// 'ios' | 'android' | 'web' — Capacitor's own official platform check,
+// sent along with /migrate and /track so app_users.platform is actually
+// populated. Added after realizing there was no way to tell iOS usage
+// from Android/web usage in the data at all — every row looked identical
+// regardless of platform.
+const PLATFORM = (window.Capacitor && window.Capacitor.getPlatform) ? window.Capacitor.getPlatform() : 'web';
 const _isLocalHost = !_isNativeApp && (location.hostname === 'localhost' || location.hostname === '127.0.0.1'
   || /^192\.168\.\d{1,3}\.\d{1,3}$/.test(location.hostname)
   || /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(location.hostname));
@@ -1450,6 +1476,7 @@ function track(eventType, metadata) {
       // is a strict improvement with no behavior change for anyone who's
       // never switched.
       city: activeCityId,
+      platform: PLATFORM,
       metadata: metadata || {},
     }),
   }).then(r => r.json()).catch(() => null);
@@ -2138,7 +2165,7 @@ async function syncStateFromServer() {
   const res = await fetch(`${API}/migrate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ device_id: deviceId, points: getPoints(), unlocked_count: getUnlockedCount() }),
+    body: JSON.stringify({ device_id: deviceId, points: getPoints(), unlocked_count: getUnlockedCount(), platform: PLATFORM }),
   }).then(r => r.json()).catch(() => null);
   if (!res || typeof res.points !== 'number') return;
 
