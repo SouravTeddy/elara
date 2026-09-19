@@ -105,12 +105,18 @@ async def lifespan(app: FastAPI):
         # space it out further) and next_run_time=now so the existing
         # backlog gets cleaned up on this deploy, not 4 hours from now —
         # same reasoning as register_crawl_jobs's own next_run_time fix.
+        # No kwargs here deliberately — prune_stale_events fetches its own
+        # fresh Supabase client per run instead of reusing this one held
+        # open across 24h gaps between runs (see its own docstring: that
+        # was the actual reason it had been silently no-op'ing on its
+        # scheduled runs for over a week, with 255 rows piling up well
+        # past the retention cutoff despite showing as correctly scheduled
+        # the whole time).
         _scheduler.add_job(
             prune_stale_events,
             trigger="interval",
             minutes=24 * 60,
             id="prune_stale_events",
-            kwargs={"supabase_client": supabase_client},
             replace_existing=True,
             next_run_time=datetime.now(),
         )
