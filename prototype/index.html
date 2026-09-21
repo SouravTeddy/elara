@@ -156,11 +156,17 @@
      (bottom:54px) so the two never collide. Safe-area aware for the home
      indicator on notched phones. */
   .reconnect-badge {
+    /* No backdrop-filter — same fix as .filter-pill above, applied here
+       preemptively (this only shows during an active retry, so its own
+       perf cost is rare, but it's the same anti-pattern and there's no
+       reason to leave a known-bad pattern in code just because it's
+       lower-frequency). Near-opaque solid background keeps the same
+       quiet/ambient look without live-sampling the map behind it. */
     position: fixed; left: 50%; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 6;
     transform: translateX(-50%) translateY(4px);
     display: flex; align-items: center; gap: 6px;
-    background: rgba(255,253,248,0.65); border: 1px solid rgba(43,43,43,0.18); border-radius: 999px;
-    padding: 5px 11px; backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+    background: rgba(255,253,248,0.92); border: 1px solid rgba(43,43,43,0.18); border-radius: 999px;
+    padding: 5px 11px;
     font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; letter-spacing: 0.06em;
     text-transform: uppercase; color: var(--ink-body);
     white-space: nowrap; opacity: 0; pointer-events: none;
@@ -370,10 +376,21 @@
   }
   .referral-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
   .filter-pill {
+    /* Was a translucent background + backdrop-filter: blur(6px) — with 7
+       of these fixed over the live WebGL map at once, every one of them
+       forced the browser to resample the map underneath on every
+       compositor frame, worst-case during exactly the zoom/pan gestures
+       users actually do right after reading a pin. backdrop-filter over
+       frequently-repainting content is one of the most expensive things
+       you can ask iOS/WebKit to composite — this is likely the dominant
+       cost behind the reported lag, ahead of the marker-rescale loop
+       below. Solid background instead, matching the same card language
+       every other floating element already uses (chip, peek-banner,
+       points-badge) — .filter-pill was the one outlier using blur, not
+       the established convention. */
     flex: none; display: flex; align-items: center; gap: 6px;
     padding: 7px 13px 7px 10px; border-radius: 999px; cursor: pointer; user-select: none;
-    background: rgba(245, 235, 224, 0.7);
-    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    background: #fffdf8; box-shadow: 0 2px 8px rgba(90,60,30,0.12);
     color: var(--pin-ink);
     font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 14px;
   }
@@ -3962,6 +3979,12 @@ function initReveal() {
   }, true);
 
   map.on('moveend', () => {
+    // Full-array catch-up pass — see rescaleVisibleMarkers's comment above
+    // 'zoom' for why the live gesture only rescales a padded viewport
+    // subset. This runs once per settled gesture, not per frame, so the
+    // full O(all markers) cost here is cheap; it's what guarantees nothing
+    // is left stale-sized from having been off-screen mid-zoom.
+    markers.forEach(pin => pin.applyScale());
     const bounds = map.getBounds();
     const visibleCount = markers.filter(p => bounds.contains(p.marker.getLngLat())).length;
     // Landing somewhere with nothing currently visible dismisses a
@@ -4114,7 +4137,30 @@ document.querySelectorAll('.city-row').forEach(row => {
   });
 });
 
-map.on('zoom', () => { markers.forEach(pin => pin.applyScale()); updateArrow(); });
+// applyScale() writes a DOM transform per marker — with up to ~200 pins
+// loaded for a busy city (revealAllBatched keeps cascading them in well
+// past what's on screen), running that for EVERY marker on EVERY 'zoom'
+// frame (MapLibre fires 'zoom' continuously through a pinch/scroll
+// gesture, easily dozens of times a second) was a real, reported source
+// of lag — worse the longer you'd been browsing a city. Most of those
+// markers aren't anywhere near the viewport at a given moment, so this
+// only rescales the ones within a generously padded viewport during the
+// live gesture; initReveal's 'moveend' handler below does one full-array
+// catch-up pass once the gesture settles, so anything that scrolled into
+// view while off-screen is still correctly sized the instant it's
+// reachable rather than left stale until the next zoom.
+const APPLY_SCALE_VIEWPORT_PAD = 150;
+function rescaleVisibleMarkers() {
+  const el = map.getContainer();
+  const w = el.clientWidth, h = el.clientHeight;
+  const pad = APPLY_SCALE_VIEWPORT_PAD;
+  for (const pin of markers) {
+    const pos = map.project(pin.marker.getLngLat());
+    if (pos.x < -pad || pos.y < -pad || pos.x > w + pad || pos.y > h + pad) continue;
+    pin.applyScale();
+  }
+}
+map.on('zoom', () => { rescaleVisibleMarkers(); updateArrow(); });
 
 // ---------------- first-launch home-city picker ----------------
 const onboardBackdropEl = document.getElementById('onboardBackdrop');
