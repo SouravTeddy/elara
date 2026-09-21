@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from city.gazetteer import load_neighborhoods
 from crawler.retention import prune_stale_events
 from crawler.scheduler import register_crawl_jobs
+from crawler.user_status import sync_user_status
 from db.supabase_client import get_supabase_client
 from share import render_share_page
 from share_image import render_share_image
@@ -117,6 +118,19 @@ async def lifespan(app: FastAPI):
             trigger="interval",
             minutes=24 * 60,
             id="prune_stale_events",
+            replace_existing=True,
+            next_run_time=datetime.now(),
+        )
+        # Same cadence/pattern as prune_stale_events above — this is the
+        # 'active' -> 'dormant' half of app_users.status (the reverse
+        # direction happens inline on check-in, see /migrate and /track
+        # below). next_run_time=now so the initial backfill from the
+        # migration isn't the only time this ever runs.
+        _scheduler.add_job(
+            sync_user_status,
+            trigger="interval",
+            minutes=24 * 60,
+            id="sync_user_status",
             replace_existing=True,
             next_run_time=datetime.now(),
         )
@@ -391,6 +405,7 @@ def migrate_local_state(req: MigrateRequest) -> dict:
             "points": points,
             "unlocked_count": unlocked_count,
             "last_seen": datetime.now(timezone.utc).isoformat(),
+            "status": "active",  # a check-in is unambiguous proof of life; sync_user_status handles the reverse (active -> dormant) on a schedule
         }
         if req.platform:
             insert_row["platform"] = req.platform
@@ -504,6 +519,7 @@ def track_event(event: TrackEvent) -> dict:
             "points": points,
             "unlocked_count": unlocked_count,
             "last_seen": datetime.now(timezone.utc).isoformat(),
+            "status": "active",
         }
         if event.city is not None:
             user_row["city"] = event.city
@@ -517,6 +533,7 @@ def track_event(event: TrackEvent) -> dict:
         "points": points,
         "unlocked_count": unlocked_count,
         "last_seen": datetime.now(timezone.utc).isoformat(),
+        "status": "active",
     }
     if event.city is not None:
         user_row["city"] = event.city
@@ -576,6 +593,7 @@ def credit_referral(req: ReferralRequest) -> dict:
         "points": referrer_row["points"] + REFERRAL_POINTS,
         "unlocked_count": referrer_row["unlocked_count"],
         "last_seen": now,
+        "status": "active",  # matches the existing last_seen bump above — same pre-existing "credit counts as a sighting" call, kept consistent rather than introduced here
     }, on_conflict="device_id").execute()
 
     referred_row = _get_user_row(supabase, req.referred_device_id)
@@ -585,6 +603,7 @@ def credit_referral(req: ReferralRequest) -> dict:
         "points": referred_points,
         "unlocked_count": referred_row["unlocked_count"],
         "last_seen": now,
+        "status": "active",
     }, on_conflict="device_id").execute()
 
     supabase.table("app_events").insert({
