@@ -3717,6 +3717,31 @@ async function maybeTopUpFeed() {
   }
 }
 
+// A transient hiccup (a mobile signal drop, a momentarily slow response)
+// used to permanently blank the map with no recovery until the user
+// manually switched cities again — loadCityData had no retry at all, just
+// a silent console.error and an empty markers list. This retries fast and
+// invisibly: succeeds immediately and identically to a plain fetch if the
+// first attempt works (no added delay, no visible state, nothing fires),
+// and only kicks in if something actually fails. No "couldn't load, tap
+// to retry" UI by design — if every attempt fails, this still falls
+// through to loadCityData's existing (also silent) empty-map fallback,
+// same as before.
+async function fetchJsonRetry(url, attempts = 3, delayMs = 350) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts - 1) await new Promise(r => setTimeout(r, delayMs * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
+
 // Fetches one city's neighborhoods + feed and populates markers/queue —
 // reusable for both the very first load and every later switchToCity().
 // isInitial only controls the loading-screen handoff: that full-screen
@@ -3725,8 +3750,8 @@ async function maybeTopUpFeed() {
 async function loadCityData(cityId, isInitial) {
   try {
     const [nbRes, feedRes] = await Promise.all([
-      fetch(`${API}/city/${cityId}/neighborhoods`).then(r => r.json()),
-      fetch(`${API}/city-feed?city=${cityId}`).then(r => r.json()),
+      fetchJsonRetry(`${API}/city/${cityId}/neighborhoods`),
+      fetchJsonRetry(`${API}/city-feed?city=${cityId}`),
     ]);
     neighborhoods = nbRes;
     // A failed/unexpected response (backend error page, city id typo)
