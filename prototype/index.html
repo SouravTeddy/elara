@@ -1505,6 +1505,39 @@ const deviceId = getDeviceId();
 let activeCityId = 'bangalore';
 let activeCityName = 'Bangalore';
 
+// Fast silent POST retry — same shape/rationale as fetchJsonRetry further
+// down (3 attempts, short backoff, invisible if the first try works). Built
+// for the two launch-time calls below: a device's app_users row is created
+// by /migrate (no city on it at all) and only gets city/platform filled in
+// by the very next call, track('session_start') — both used to be a plain
+// fetch(...).catch(() => null) with zero retry, so a transient hiccup at
+// the least reliable moment this device will ever be on the network (the
+// instant the app opens) permanently left that row with city=NULL,
+// correctable only if the user happened to trigger some other track()
+// event later. Not applied to track() generally — other event types
+// (point_earned, share_news) have real side effects where a blind retry
+// risks double-firing if the first attempt actually landed and only the
+// response was lost; session_start and /migrate have no such risk, the
+// server just upserts the same values again.
+async function postJsonRetry(url, body, attempts = 3, delayMs = 350) {
+  let lastErr;
+  for (let i = 0; i < attempts; i++) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return await res.json();
+    } catch (err) {
+      lastErr = err;
+      if (i < attempts - 1) await new Promise(r => setTimeout(r, delayMs * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
+
 // The server is authoritative for points/unlocked_count — it computes them
 // itself (increment-by-1, ladder-cost deduction) rather than trusting
 // whatever this client claims, specifically so editing localStorage in
@@ -2212,11 +2245,9 @@ referralToastEl.addEventListener('click', hideReferralToast);
 // hands back the server's real standing. Either way, that response is what
 // local state gets set to — not the localStorage values that were sent.
 async function syncStateFromServer() {
-  const res = await fetch(`${API}/migrate`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ device_id: deviceId, points: getPoints(), unlocked_count: getUnlockedCount(), platform: PLATFORM }),
-  }).then(r => r.json()).catch(() => null);
+  const res = await postJsonRetry(`${API}/migrate`, {
+    device_id: deviceId, points: getPoints(), unlocked_count: getUnlockedCount(), platform: PLATFORM,
+  }).catch(() => null);
   if (!res || typeof res.points !== 'number') return;
 
   points = res.points;
@@ -2238,7 +2269,14 @@ async function syncStateFromServer() {
 }
 syncStateFromServer();
 
-track('session_start'); // ensures every device gets an app_users row, even one that never earns a point or taps anything
+// Retrying version of track('session_start') — see postJsonRetry's comment
+// above for why this specific call gets retry and the rest of track()'s
+// callers don't. Still fire-and-forget after retries exhaust (.catch, no
+// further action) — there's nothing more useful to do client-side than
+// what happened before.
+postJsonRetry(`${API}/track`, {
+  device_id: deviceId, event_type: 'session_start', city: activeCityId, platform: PLATFORM, metadata: {},
+}).catch(() => {}); // ensures every device gets an app_users row, even one that never earns a point or taps anything
 
 // Hand-drawn wordmark: self-contained SMIL "draw-on" SVG (stroke-dashoffset
 // under a mask, see docs/elara-animated.svg). Re-encoded with a unique
