@@ -3845,19 +3845,37 @@ async function maybeTopUpFeed() {
 // longer the end of the line: see fetchJsonWithReconnect below, which
 // takes over with an indefinite background retry and a quiet on-screen
 // "Reconnecting…" badge instead of a dead end.
-async function fetchJsonRetry(url, attempts = 3, delayMs = 350) {
+async function fetchJsonRetry(url, attempts = 3, delayMs = 350, signal) {
   let lastErr;
   for (let i = 0; i < attempts; i++) {
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, signal ? { signal } : undefined);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return await res.json();
     } catch (err) {
+      if (err.name === 'AbortError') throw err; // intentional cancellation, not a failure to retry
       lastErr = err;
       if (i < attempts - 1) await new Promise(r => setTimeout(r, delayMs * (i + 1)));
     }
   }
   throw lastErr;
+}
+
+// Rejects the instant `signal` aborts instead of only after the full `ms`
+// elapses — used by fetchJsonWithReconnect's backoff wait so a superseded
+// load stops immediately when a new city switch starts, rather than sitting
+// idle for up to its full ~20s backoff before finally noticing isStale().
+function sleepOrAbort(ms, signal) {
+  return new Promise((resolve, reject) => {
+    if (signal && signal.aborted) return reject(new DOMException('Aborted', 'AbortError'));
+    const t = setTimeout(resolve, ms);
+    if (signal) {
+      signal.addEventListener('abort', () => {
+        clearTimeout(t);
+        reject(new DOMException('Aborted', 'AbortError'));
+      }, { once: true });
+    }
+  });
 }
 
 // What used to happen once the 3 fast attempts above were exhausted: throw,
@@ -3888,20 +3906,33 @@ async function fetchJsonRetry(url, attempts = 3, delayMs = 350) {
 // markers with stale A data. Checked before AND after each wait, so a
 // switch that happens mid-wait is caught before firing one more pointless
 // request.
-async function fetchJsonWithReconnect(url, isStale = () => false) {
+//
+// signal is what actually makes that check work in time. isStale() alone
+// only gets consulted between attempts — a call already sitting inside its
+// ~7-20s backoff wait, or mid-flight in an active fetch, wouldn't notice a
+// new switch until its own next check. On a flaky connection, switching
+// cities a few times in a row used to leave each earlier attempt still
+// alive in the background for a while, all competing with the newest
+// request for the same limited network — reported as "first 1-2 switches
+// work, then nothing," worse the more times you'd switched. Aborting via
+// signal the moment clearCityPins() starts a new generation (see
+// activeLoadAbort below) cancels a stale attempt instantly instead of
+// leaving it to linger.
+async function fetchJsonWithReconnect(url, isStale = () => false, signal) {
   try {
-    return await fetchJsonRetry(url);
+    return await fetchJsonRetry(url, 3, 350, signal);
   } catch (err) {
-    if (isStale()) throw err;
+    if (err.name === 'AbortError' || isStale()) throw err;
     showReconnecting();
     try {
       let delay = 7000;
       while (true) {
-        await new Promise(r => setTimeout(r, delay + Math.random() * delay * 0.6));
+        await sleepOrAbort(delay + Math.random() * delay * 0.6, signal);
         if (isStale()) throw err;
         try {
-          return await fetchJsonRetry(url);
+          return await fetchJsonRetry(url, 3, 350, signal);
         } catch (e) {
+          if (e.name === 'AbortError') throw e;
           delay = Math.min(delay * 1.3, 20000);
         }
       }
@@ -3920,6 +3951,11 @@ async function fetchJsonWithReconnect(url, isStale = () => false) {
 // is newest when the response lands is the only one whose isStale() is
 // false.
 let loadGeneration = 0;
+// The in-flight (or backoff-waiting) load's own AbortController, if any —
+// clearCityPins() aborts it the instant a new switch starts. See
+// fetchJsonWithReconnect's comment on `signal` for why this matters beyond
+// the generation check alone.
+let activeLoadAbort = null;
 
 // Fetches one city's neighborhoods + feed and populates markers/queue —
 // reusable for both the very first load and every later switchToCity().
@@ -3934,10 +3970,16 @@ async function loadCityData(cityId, isInitial) {
   // the untouched initial value, which is equally valid as a token.
   const myGeneration = loadGeneration;
   const isStale = () => myGeneration !== loadGeneration; // a newer call has since started
+  // This call's own controller — clearCityPins() reaches in and aborts
+  // whichever controller is active the moment the NEXT switch starts, so
+  // this one only ever gets aborted by someone superseding it, never by
+  // itself.
+  const controller = new AbortController();
+  activeLoadAbort = controller;
   try {
     const [nbRes, feedRes] = await Promise.all([
-      fetchJsonWithReconnect(`${API}/city/${cityId}/neighborhoods`, isStale),
-      fetchJsonWithReconnect(`${API}/city-feed?city=${cityId}`, isStale),
+      fetchJsonWithReconnect(`${API}/city/${cityId}/neighborhoods`, isStale, controller.signal),
+      fetchJsonWithReconnect(`${API}/city-feed?city=${cityId}`, isStale, controller.signal),
     ]);
     // Both calls succeeded, but possibly after a long background retry —
     // if the user has since switched to a different city, applying this
@@ -4000,6 +4042,12 @@ function clearCityPins() {
   // independent reveal loops on the same arrays (out-of-order pin pop-ins,
   // considerArrowCandidates firing twice) rather than a clean handoff.
   loadGeneration++;
+  // Actively cancels the previous load rather than leaving it to notice
+  // isStale() on its own schedule — a call stuck mid-backoff-wait could
+  // otherwise keep retrying in the background for up to ~20s more,
+  // competing with this new switch's own requests for the same network.
+  // See fetchJsonWithReconnect's comment on `signal` for the full story.
+  if (activeLoadAbort) activeLoadAbort.abort();
   markers.forEach(pin => pin.marker.remove());
   markers = [];
   queue = [];
