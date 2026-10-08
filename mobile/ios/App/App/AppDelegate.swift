@@ -7,8 +7,35 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
-        // Override point for customization after application launch.
+        // WKWebView's on-disk storage (localStorage, where points/unlocked
+        // cities/onboarding state all live) sits under Library/WebKit by
+        // default, and iCloud/iTunes device backups include it unless
+        // explicitly excluded. Without this, restoring this device (or a
+        // new device) from a backup brings old localStorage back with it —
+        // same class of bug as Android's Auto Backup restoring state on a
+        // plain reinstall (fixed there via allowBackup="false"), just
+        // triggered by a device restore instead of an ordinary reinstall.
+        excludeWebKitStorageFromBackup()
         return true
+    }
+
+    // Library/WebKit is where WKWebView's default persistent store (incl.
+    // localStorage) currently lives — undocumented by Apple and not
+    // guaranteed stable across iOS versions, so this is best-effort: if the
+    // path's moved, fileExists() is false and this silently no-ops rather
+    // than crashing. Worth re-checking against a real device/simulator on
+    // whatever iOS version is current when this ships.
+    private func excludeWebKitStorageFromBackup() {
+        guard var webKitURL = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first else { return }
+        webKitURL.appendPathComponent("WebKit")
+        guard FileManager.default.fileExists(atPath: webKitURL.path) else { return }
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        do {
+            try webKitURL.setResourceValues(values)
+        } catch {
+            // Non-fatal — worst case this path's data gets backed up as before.
+        }
     }
 
     func applicationWillResignActive(_ application: UIApplication) {
