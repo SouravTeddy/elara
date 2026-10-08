@@ -375,6 +375,58 @@
     transition: opacity 0.3s ease, transform 0.3s ease;
   }
   .referral-toast.show { opacity: 1; transform: translateX(-50%) translateY(0); pointer-events: auto; }
+
+  /* X-follow points banner — bottom-anchored, same safe-area-aware slot
+     the story sheet uses, so it never collides with the top chrome
+     (chip/points-badge/filter-row). Dark card is a deliberate break from
+     the cream card language everywhere else — it's a promo, not a piece
+     of the city's own content, and the contrast makes that legible at a
+     glance. */
+  .x-follow-banner {
+    position: fixed; left: 14px; right: 14px;
+    bottom: calc(18px + env(safe-area-inset-bottom)); z-index: 11;
+    background: #1c1c1c; color: var(--bg); border-radius: 16px;
+    padding: 13px 40px 13px 13px;
+    display: flex; align-items: center; gap: 10px;
+    box-shadow: 0 10px 26px rgba(0,0,0,0.3);
+    opacity: 0; transform: translateY(12px); pointer-events: none;
+    transition: opacity 0.3s ease, transform 0.3s ease;
+  }
+  .x-follow-banner.show { opacity: 1; transform: translateY(0); pointer-events: auto; }
+  .x-follow-close {
+    position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; border-radius: 50%;
+    background: rgba(245,235,224,0.12); display: flex; align-items: center; justify-content: center;
+    color: rgba(245,235,224,0.65); cursor: pointer;
+  }
+  .x-follow-close svg { width: 11px; height: 11px; }
+  .x-follow-badge {
+    width: 34px; height: 34px; border-radius: 50%; background: var(--bg); color: #1c1c1c;
+    display: flex; align-items: center; justify-content: center; flex-shrink: 0;
+  }
+  .x-follow-badge svg { width: 16px; height: 16px; }
+  .x-follow-copy { flex: 1; min-width: 0; }
+  .x-follow-headline { font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 13.5px; line-height: 1.25; }
+  .x-follow-sub { font-family: 'IBM Plex Mono', monospace; font-size: 10px; color: var(--aged); margin-top: 2px; letter-spacing: 0.02em; }
+  .x-follow-cta {
+    flex-shrink: 0; background: var(--bg); color: #1c1c1c; font-family: 'Fredoka', sans-serif;
+    font-weight: 600; font-size: 12.5px; padding: 8px 14px; border-radius: 999px;
+    text-decoration: none; white-space: nowrap;
+  }
+
+  /* Narrow phones (iPhone SE and similar ~320-360px widths): tighten
+     spacing so the headline has room to wrap to two lines without the
+     badge/CTA getting cramped — .x-follow-copy's min-width:0 (above)
+     already stops it from forcing the card wider than the viewport, this
+     is purely about not feeling cramped at the smallest real sizes. */
+  @media (max-width: 360px) {
+    .x-follow-banner { left: 10px; right: 10px; padding: 11px 36px 11px 11px; gap: 8px; }
+    .x-follow-badge { width: 30px; height: 30px; }
+    .x-follow-badge svg { width: 14px; height: 14px; }
+    .x-follow-headline { font-size: 12.5px; }
+    .x-follow-sub { font-size: 9px; }
+    .x-follow-cta { font-size: 11.5px; padding: 7px 11px; }
+  }
+
   .filter-pill {
     /* Was a translucent background + backdrop-filter: blur(6px) — with 7
        of these fixed over the live WebGL map at once, every one of them
@@ -1218,6 +1270,20 @@
 </div>
 
 <div class="referral-toast" id="referralToast"><span id="referralToastText"></span></div>
+
+<div class="x-follow-banner" id="xFollowBanner">
+  <div class="x-follow-close" id="xFollowCloseBtn">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M5 5 L19 19 M19 5 L5 19"/></svg>
+  </div>
+  <div class="x-follow-badge">
+    <svg viewBox="0 0 24 24" fill="currentColor"><path d="M18.9 2H22l-7.6 8.7L23.3 22h-7l-5.5-7.2L4.5 22H1.3l8.1-9.3L1 2h7.2l5 6.6L18.9 2Zm-1.2 18h1.7L6.4 3.9H4.6L17.7 20Z"/></svg>
+  </div>
+  <div class="x-follow-copy">
+    <div class="x-follow-headline">Claim 2,000 free points</div>
+    <div class="x-follow-sub">JUST FOLLOW US ON X</div>
+  </div>
+  <a class="x-follow-cta" id="xFollowCta" href="https://x.com/intent/follow?screen_name=Sourav_Teddy" target="_blank" rel="noopener noreferrer">Follow</a>
+</div>
 
 <div id="hamBtn"><span class="lottie-ham" id="hamAOpen"></span></div>
 
@@ -2795,18 +2861,27 @@ scheduleAmbientCycle();
 // never as a surprise mid-load.
 (async () => {
   if (!isNearMeGranted()) return;
-  // The native app has no "Allow Once" concept the way a mobile browser
-  // does — Android's runtime permission, once granted to the app, stays
-  // granted across launches until revoked in system settings. The
-  // Permissions API query below exists for that browser-only nuance, and
-  // it's been observed reporting 'prompt' inside this WebView even when
-  // the real OS permission was already granted — silently defeating the
-  // auto-retrigger on every single reload and forcing a manual re-tap
-  // every time. Skip the query entirely for the native app and trust our
-  // own prior successful grant directly instead.
+  // Previously this branch assumed native runtime permissions, once
+  // granted, stay granted until revoked in system settings — true for
+  // "Allow While Using the App", but NOT for Android's "Only this time" /
+  // iOS's "Allow Once", both of which the OS silently reverts the moment
+  // the app is fully closed. isNearMeGranted() can't tell which kind of
+  // grant this device actually has — it just remembers a past success —
+  // so trusting it to auto-fire requestNearMeLocation() here meant a
+  // real, un-asked-for native permission dialog on EVERY cold start for
+  // anyone who'd chosen the one-time option. Confirmed by a real user
+  // report, not a hypothetical: the prompt before this fix appeared on
+  // every single launch for a once-only grant.
+  //
+  // The WebView's Permissions API is independently unreliable for native
+  // (see the removed query below, still used for the web build) — so
+  // there's no safe way to silently distinguish the two grant kinds here.
+  // Rather than keep guessing and risk the dialog firing uninvited, native
+  // no longer auto-requests location at boot at all: nearMeAutoSilent
+  // keeps its initial best-guess value (for the ambient cat-peek hint
+  // only), but the actual OS prompt now only ever fires from a deliberate
+  // tap — same as a first-ever visit, every time, for every grant kind.
   if (_isNativeApp) {
-    nearMeAutoSilent = true;
-    requestNearMeLocation();
     return;
   }
   if (!(navigator.permissions && navigator.permissions.query)) return;
@@ -4434,6 +4509,10 @@ function wtFinish() {
   wtOverlayEl.classList.remove('show');
   wtRunning = false;
   localStorage.setItem(WALKTHROUGH_SEEN_KEY, '1');
+  // Last thing in the first-run sequence, not competing with it — a
+  // brand-new device only ever reaches here once, right as onboarding
+  // actually finishes (or Skip is tapped, which still counts as "done").
+  setTimeout(maybeShowXFollowBanner, 400);
 }
 
 function maybeStartWalkthrough() {
@@ -4451,11 +4530,104 @@ wtOverlayEl.addEventListener('click', (e) => {
 });
 wtSkipBtnEl.addEventListener('click', wtFinish);
 
+// ---------------- X-follow points banner ----------------
+// Same ladder value as X_FOLLOW_CLAIM_POINTS in main.py (search that file
+// for this exact comment if you change either one — they must stay in sync).
+const X_FOLLOW_CLAIM_POINTS = 2000;
+// Permanent once set, and ONLY ever set by an actual claim (success or a
+// server-confirmed "you already claimed this" response) — closing the
+// banner must NOT set this. A close is a "not right now," not a "never
+// again": the banner is meant to come back on the next app open until the
+// device has genuinely claimed, so a manual DB revert (see main.py's
+// x_follow_claim comment) can re-open the offer for someone by deleting
+// their app_events row — the client has no permanent memory standing in
+// the way of that once this flag itself is cleared alongside it.
+const X_FOLLOW_CLAIMED_KEY = 'elara_x_follow_claimed';
+const xFollowBannerEl = document.getElementById('xFollowBanner');
+const xFollowCloseBtnEl = document.getElementById('xFollowCloseBtn');
+const xFollowCtaEl = document.getElementById('xFollowCta');
+
+function maybeShowXFollowBanner() {
+  if (localStorage.getItem(X_FOLLOW_CLAIMED_KEY)) return;
+  xFollowBannerEl.classList.add('show');
+}
+
+// Hides for now only — no flag write. Closing (or tapping Follow, which
+// also hides it while the user is away at X) never prevents the NEXT
+// app-open trigger from showing it again; only markXFollowClaimed does.
+function hideXFollowBanner() {
+  xFollowBannerEl.classList.remove('show');
+}
+
+function markXFollowClaimed() {
+  localStorage.setItem(X_FOLLOW_CLAIMED_KEY, '1');
+}
+
+xFollowCloseBtnEl.addEventListener('click', (e) => {
+  e.stopPropagation();
+  track('x_follow_banner_dismiss');
+  hideXFollowBanner();
+});
+
+// The CTA is a real <a href> (see its markup) so the X follow-intent link
+// opens normally even if this handler fails for any reason — the claim
+// itself is a side effect riding along, same optimistic-update-then
+// -reconcile pattern as awardShareBonus for share_news above.
+xFollowCtaEl.addEventListener('click', () => {
+  hideXFollowBanner();
+  const origin = (() => {
+    const r = xFollowCtaEl.getBoundingClientRect();
+    return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  })();
+  points += X_FOLLOW_CLAIM_POINTS;
+  setPoints(points);
+  updatePointsDisplay();
+  playFloatPlusOne(origin, `+${X_FOLLOW_CLAIM_POINTS}`);
+  playBadgeBump();
+  if (!pointsReady && points >= NEXT_UNLOCK_COST) {
+    pointsReady = true;
+    pointsBadgeEl.classList.add('ready');
+    playBadgeGlowPop();
+  }
+  renderCityLocks();
+
+  track('x_follow_claim').then(res => {
+    if (!res) return;
+    if (res.status === 'rejected') {
+      // Server says this device already claimed before (e.g. localStorage
+      // was cleared, or this is a second tap that raced the first) — no
+      // real award happened just now, so roll back the optimistic +2,000,
+      // but DO mark it claimed locally too: the server is the source of
+      // truth here, and it's telling us this device is done, permanently.
+      points -= X_FOLLOW_CLAIM_POINTS;
+      setPoints(points);
+      updatePointsDisplay();
+      pointsReady = points >= NEXT_UNLOCK_COST;
+      pointsBadgeEl.classList.toggle('ready', pointsReady);
+      renderCityLocks();
+      markXFollowClaimed();
+      return;
+    }
+    if (typeof res.points === 'number' && res.points !== points) {
+      points = res.points;
+      setPoints(points);
+      updatePointsDisplay();
+      pointsReady = points >= NEXT_UNLOCK_COST;
+      pointsBadgeEl.classList.toggle('ready', pointsReady);
+      renderCityLocks();
+    }
+    markXFollowClaimed();
+  });
+});
+
 map.on('load', () => {
   initReveal();
   loadCityData(BOOT_CITY_ID, true).then(() => {
     if (!STORED_HOME_CITY_NAME) showHomeCityPopup();
-    else setTimeout(maybeStartWalkthrough, 500);
+    else {
+      setTimeout(maybeStartWalkthrough, 500);
+      setTimeout(maybeShowXFollowBanner, 900);
+    }
   });
 });
 
