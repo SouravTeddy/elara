@@ -294,11 +294,22 @@ def test_run_crawl_cycle_continues_after_write_failure(
     ]
     mock_search_web.return_value = []
     mock_fetch.return_value = "fetched article text"
-    mock_extract_news.return_value = ExtractedNewsItem(
-        category="protest", neighborhood="Lalbagh", headline="Rally",
-        subtitle="Citizens protest.", confidence="high", source_language="English",
-        event_time=None, topics=[],
-    )
+    # Deliberately distinct headlines — identical ones would now be
+    # correctly caught by is_semantic_duplicate (same neighborhood, same
+    # category, near-identical text), which would make this test's second
+    # item never reach the write step at all, for the wrong reason.
+    mock_extract_news.side_effect = [
+        ExtractedNewsItem(
+            category="protest", neighborhood="Lalbagh", headline="Rally over water supply",
+            subtitle="Citizens protest.", confidence="high", source_language="English",
+            event_time=None, topics=[],
+        ),
+        ExtractedNewsItem(
+            category="protest", neighborhood="Lalbagh", headline="Separate rally over bus fares",
+            subtitle="Citizens protest.", confidence="high", source_language="English",
+            event_time=None, topics=[],
+        ),
+    ]
 
     mock_supabase = MagicMock()
     mock_supabase.table.return_value.upsert.return_value.execute.side_effect = [
@@ -315,3 +326,107 @@ def test_run_crawl_cycle_continues_after_write_failure(
 
     # First result's write raised; second result's write still happened.
     assert summary.written == 1
+
+
+@patch("crawler.pipeline.find_neighborhood")
+@patch("crawler.pipeline.neighborhood_names")
+@patch("crawler.pipeline.extract_events_list")
+@patch("crawler.pipeline.extract_news_item")
+@patch("crawler.pipeline.fetch_article_text")
+@patch("crawler.pipeline.search_web")
+@patch("crawler.pipeline.search_news")
+def test_run_crawl_cycle_skips_item_matching_recent_db_history(
+    mock_search_news,
+    mock_search_web,
+    mock_fetch,
+    mock_extract_news,
+    mock_extract_events,
+    mock_neighborhood_names,
+    mock_find_neighborhood,
+):
+    """A story already written to the DB within the lookback window (by an
+    earlier crawl cycle, possibly from a different publisher) must stop a
+    near-identical same-neighborhood story from being written again —
+    this is the actual cross-cycle repetition bug, which the old
+    in-memory-only seen_urls/seen_titles could never catch."""
+    mock_neighborhood_names.return_value = ["Lalbagh"]
+    mock_find_neighborhood.return_value = MagicMock(id="lalbagh")
+    mock_search_news.return_value = [
+        SearchResult(title="Rally at Lalbagh", link="https://example.com/rally2", snippet="...")
+    ]
+    mock_search_web.return_value = []
+    mock_fetch.return_value = "fetched article text"
+    mock_extract_news.return_value = ExtractedNewsItem(
+        category="protest", neighborhood="Lalbagh", headline="Citizens rally at Lalbagh park",
+        subtitle="Citizens protest.", confidence="high", source_language="English",
+        event_time=None, topics=[],
+    )
+
+    mock_supabase = MagicMock()
+    mock_supabase.table.return_value.select.return_value.eq.return_value.gte.return_value.execute.return_value.data = [
+        {"headline": "Citizens rally at Lalbagh gardens", "neighborhood": "lalbagh", "category": "protest"},
+    ]
+
+    summary = run_crawl_cycle(
+        city_id="bangalore",
+        city_name="Bangalore",
+        supabase_client=mock_supabase,
+        anthropic_client=MagicMock(),
+        serper_api_key="fake-key",
+    )
+
+    # Extraction happened (the Claude call was made and paid for)...
+    assert summary.extracted == 1
+    # ...but it was recognized as a duplicate of recent DB history and not written.
+    assert summary.written == 0
+    mock_supabase.table.return_value.upsert.assert_not_called()
+
+
+@patch("crawler.pipeline.find_neighborhood")
+@patch("crawler.pipeline.neighborhood_names")
+@patch("crawler.pipeline.extract_events_list")
+@patch("crawler.pipeline.extract_news_item")
+@patch("crawler.pipeline.fetch_article_text")
+@patch("crawler.pipeline.search_web")
+@patch("crawler.pipeline.search_news")
+def test_run_crawl_cycle_keeps_similar_headline_different_neighborhood(
+    mock_search_news,
+    mock_search_web,
+    mock_fetch,
+    mock_extract_news,
+    mock_extract_events,
+    mock_neighborhood_names,
+    mock_find_neighborhood,
+):
+    """The exact false-positive this fix exists to prevent: a new item
+    with a textually similar headline to recent history, but about a
+    DIFFERENT neighborhood, must still be written — not silently dropped
+    the way the old flat-threshold title_similarity check would have."""
+    mock_neighborhood_names.return_value = ["Hebbal"]
+    mock_find_neighborhood.return_value = MagicMock(id="hebbal")
+    mock_search_news.return_value = [
+        SearchResult(title="Traffic diverted near Hebbal", link="https://example.com/traffic2", snippet="...")
+    ]
+    mock_search_web.return_value = []
+    mock_fetch.return_value = "fetched article text"
+    mock_extract_news.return_value = ExtractedNewsItem(
+        category="traffic", neighborhood="Hebbal", headline="Traffic diverted near Hebbal",
+        subtitle="Diversion in effect.", confidence="high", source_language="English",
+        event_time=None, topics=[],
+    )
+
+    mock_supabase = MagicMock()
+    mock_supabase.table.return_value.select.return_value.eq.return_value.gte.return_value.execute.return_value.data = [
+        {"headline": "Traffic diverted near Silk Board", "neighborhood": "silk-board", "category": "traffic"},
+    ]
+
+    summary = run_crawl_cycle(
+        city_id="bangalore",
+        city_name="Bangalore",
+        supabase_client=mock_supabase,
+        anthropic_client=MagicMock(),
+        serper_api_key="fake-key",
+    )
+
+    assert summary.written == 1
+    mock_supabase.table.return_value.upsert.assert_called_once()

@@ -1,7 +1,7 @@
 from __future__ import annotations
 import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
@@ -9,7 +9,7 @@ from crawler.search import search_news, search_web
 from crawler.fetch import fetch_article_text
 from crawler.extract_news import extract_news_item
 from crawler.extract_events import extract_events_list
-from crawler.dedupe import is_duplicate, canonical_url
+from crawler.dedupe import canonical_url, is_semantic_duplicate
 from city.gazetteer import neighborhood_names, find_neighborhood
 
 logger = logging.getLogger(__name__)
@@ -46,9 +46,13 @@ def _is_generic_listing(url: str) -> bool:
 @dataclass
 class CrawlSummary:
     # NOTE: `extracted` semantics differ by path — on the news path (Path A)
-    # it increments once per successfully-extracted article (1:1 with rows
-    # written), but on the events path (Path B) it increments once per PAGE
-    # that yielded any non-empty events list, not once per event.
+    # it increments once per successfully-extracted article, but no longer
+    # 1:1 with rows written: an extraction that's judged a semantic
+    # duplicate of something already known (see is_semantic_duplicate) is
+    # still counted as extracted — the Claude call happened and was paid
+    # for — but is deliberately not written. On the events path (Path B) it
+    # increments once per PAGE that yielded any non-empty events list, not
+    # once per event; the same extracted-vs-written gap applies per-event.
     city_id: str
     searched: int
     fetched: int
@@ -108,6 +112,40 @@ def _write_row(supabase_client, row: dict) -> None:
     supabase_client.table("city_events").upsert(row, on_conflict="dedupe_key").execute()
 
 
+# is_semantic_duplicate needs something to compare against beyond what this
+# one crawl cycle finds — without this, a story crawled yesterday has zero
+# influence on today's dedup, since the in-memory list it used to check
+# against (seen_urls/seen_titles) started empty on every single call to
+# run_crawl_cycle. A real-world story covered by a second publisher a day
+# later had nothing in memory to catch it against. One query per city per
+# cycle (not per candidate) keeps this cheap.
+_DEDUPE_LOOKBACK_HOURS = 48
+
+
+def _recent_items_for_dedupe(supabase_client, city_id: str) -> list[dict]:
+    if supabase_client is None:
+        return []
+    since = (datetime.now(timezone.utc) - timedelta(hours=_DEDUPE_LOOKBACK_HOURS)).isoformat()
+    try:
+        res = (
+            supabase_client.table("city_events")
+            .select("headline,neighborhood,category")
+            .eq("city", city_id)
+            .gte("fetched_at", since)
+            .execute()
+        )
+        return [
+            {"headline": r["headline"], "neighborhood": r.get("neighborhood"), "category": r.get("category")}
+            for r in res.data
+        ]
+    except Exception:
+        # A failed lookup shouldn't block the whole crawl — worst case,
+        # dedup falls back to in-cycle-only memory for this run, same as
+        # before this change existed.
+        logger.exception("Failed to load recent items for dedupe (city=%s)", city_id)
+        return []
+
+
 def run_crawl_cycle(
     city_id: str,
     city_name: str,
@@ -129,7 +167,11 @@ def run_crawl_cycle(
     extracted = 0
     written = 0
     seen_urls: set[str] = set()
-    seen_titles: list[str] = []
+    # Seeded from recent DB history, then grown as this cycle extracts its
+    # own items — is_semantic_duplicate checks each new item against the
+    # whole thing, so within-cycle and cross-cycle duplicates go through
+    # the exact same neighborhood/category-aware comparison.
+    existing_items = _recent_items_for_dedupe(supabase_client, city_id)
 
     # Path A: news / protest / traffic
     for template in _NEWS_QUERIES:
@@ -142,10 +184,18 @@ def run_crawl_cycle(
         searched += len(results)
         for result in results:
             try:
-                if is_duplicate(result.title, result.link, seen_urls, seen_titles):
+                # URL-only pre-filter — cheap and unambiguous (the exact
+                # same link can genuinely repeat across different query
+                # templates in one cycle), so it's still worth skipping
+                # before paying for a fetch+extract. The old title-based
+                # pre-filter is gone: it ran before the neighborhood was
+                # known, which is exactly what let it misfire on
+                # same-wording-different-place stories (see
+                # is_semantic_duplicate's comment). Real duplicate
+                # detection now happens after extraction, below.
+                if canonical_url(result.link) in seen_urls:
                     continue
                 seen_urls.add(canonical_url(result.link))
-                seen_titles.append(result.title)
 
                 text = fetch_article_text(result.link)
                 if not text:
@@ -156,9 +206,18 @@ def run_crawl_cycle(
                     continue
                 extracted += 1
 
+                resolved_neighborhood = _resolve_neighborhood_id(city_id, item.neighborhood)
+                if is_semantic_duplicate(item.headline, resolved_neighborhood, item.category, existing_items):
+                    continue
+                existing_items.append({
+                    "headline": item.headline,
+                    "neighborhood": resolved_neighborhood,
+                    "category": item.category,
+                })
+
                 row = {
                     "city": city_id,
-                    "neighborhood": _resolve_neighborhood_id(city_id, item.neighborhood),
+                    "neighborhood": resolved_neighborhood,
                     "category": item.category,
                     "headline": item.headline,
                     "subtitle": item.subtitle,
@@ -200,10 +259,9 @@ def run_crawl_cycle(
             try:
                 if _is_generic_listing(result.link):
                     continue
-                if is_duplicate(result.title, result.link, seen_urls, seen_titles):
+                if canonical_url(result.link) in seen_urls:
                     continue
                 seen_urls.add(canonical_url(result.link))
-                seen_titles.append(result.title)
 
                 text = fetch_article_text(result.link)
                 if not text:
@@ -216,9 +274,17 @@ def run_crawl_cycle(
                     extracted += 1
 
                 for event in events:
+                    resolved_neighborhood = _resolve_neighborhood_id(city_id, event.neighborhood)
+                    if is_semantic_duplicate(event.headline, resolved_neighborhood, "event", existing_items):
+                        continue
+                    existing_items.append({
+                        "headline": event.headline,
+                        "neighborhood": resolved_neighborhood,
+                        "category": "event",
+                    })
                     row = {
                         "city": city_id,
-                        "neighborhood": _resolve_neighborhood_id(city_id, event.neighborhood),
+                        "neighborhood": resolved_neighborhood,
                         "category": "event",
                         "headline": event.headline,
                         "subtitle": event.subtitle,
