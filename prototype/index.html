@@ -12,11 +12,11 @@
   // browsing (only when ?ref= is present — i.e. this is specifically an
   // invite link, not someone just opening the site).
   //
-  // iOS has no redirect yet: the inferred App Store URL 404s (confirmed
-  // by curl before shipping this — the app isn't live on the App Store
-  // yet). Redirecting iOS visitors to a dead page would be worse than
-  // today's behavior, so they fall through to the normal web app
-  // unchanged until a real, verified App Store URL is added here.
+  // The App Store URL below was confirmed live via curl before being
+  // added here — an earlier guessed URL (bare numeric ID, no country/
+  // slug path) 404'd; Apple requires the full
+  // /<country>/app/<slug>/id<id> form for this listing, shorter forms
+  // don't resolve even though the ID itself is correct.
   (function () {
     try {
       var isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
@@ -24,6 +24,8 @@
       if (!new URLSearchParams(location.search).has('ref')) return;
       if (/Android/i.test(navigator.userAgent)) {
         location.replace('https://play.google.com/store/apps/details?id=com.uncoverroadsapp.elara');
+      } else if (/iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+        location.replace('https://apps.apple.com/in/app/elara-local-news-events/id6810100356');
       }
     } catch (e) { /* never block the page load over this */ }
   })();
