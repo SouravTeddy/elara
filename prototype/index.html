@@ -2,7 +2,43 @@
 <html>
 <head>
 <meta charset="utf-8">
-<title>Elara — prototype</title>
+<script>
+  // Invite-link visitors on a phone without the app should land in the
+  // store, not the web app — but this must fire ONLY for that exact case:
+  // never inside the native app itself (window.Capacitor is injected by
+  // the native WebView bridge before any page script runs, so this check
+  // is safe even running first, before the rest of the app defines its
+  // own _isNativeApp later in the file), and never for plain web/desktop
+  // browsing (only when ?ref= is present — i.e. this is specifically an
+  // invite link, not someone just opening the site).
+  //
+  // iOS has no redirect yet: the inferred App Store URL 404s (confirmed
+  // by curl before shipping this — the app isn't live on the App Store
+  // yet). Redirecting iOS visitors to a dead page would be worse than
+  // today's behavior, so they fall through to the normal web app
+  // unchanged until a real, verified App Store URL is added here.
+  (function () {
+    try {
+      var isNative = !!(window.Capacitor && window.Capacitor.isNativePlatform && window.Capacitor.isNativePlatform());
+      if (isNative) return;
+      if (!new URLSearchParams(location.search).has('ref')) return;
+      if (/Android/i.test(navigator.userAgent)) {
+        location.replace('https://play.google.com/store/apps/details?id=com.uncoverroadsapp.elara');
+      }
+    } catch (e) { /* never block the page load over this */ }
+  })();
+</script>
+<title>Elara · Local News &amp; Events</title>
+<meta name="description" content="See what's happening in your city right now. Live news, events, and safety alerts on a map, no login needed.">
+<meta property="og:title" content="Elara · Local News &amp; Events">
+<meta property="og:description" content="See what's happening in your city right now. Live news, events, and safety alerts on a map, no login needed.">
+<meta property="og:image" content="https://elara.uncoverroads.com/og-image.png">
+<meta property="og:url" content="https://elara.uncoverroads.com">
+<meta property="og:type" content="website">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Elara · Local News &amp; Events">
+<meta name="twitter:description" content="See what's happening in your city right now. Live news, events, and safety alerts on a map, no login needed.">
+<meta name="twitter:image" content="https://elara.uncoverroads.com/og-image.png">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover">
 <link href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css" rel="stylesheet">
 <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
