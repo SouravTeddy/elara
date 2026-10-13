@@ -193,6 +193,16 @@
      map/attribution but below the recenter button's usual footprint
      (bottom:54px) so the two never collide. Safe-area aware for the home
      indicator on notched phones. */
+  /* DEBUG ONLY — local testing aid for picking the swipe-feature's fixed
+     detail zoom level. Gated behind _isLocalHost in the JS that shows it
+     (see the script near map.on('zoom') below), so this never renders on
+     the real deployed site even if this code were accidentally shipped.
+     Strip entirely once the target zoom level is decided. */
+  .debug-zoom-badge {
+    position: fixed; top: calc(8px + env(safe-area-inset-top)); left: 8px; z-index: 999;
+    background: rgba(0,0,0,0.75); color: #0f0; font-family: 'IBM Plex Mono', monospace;
+    font-size: 11px; padding: 4px 8px; border-radius: 4px; pointer-events: none;
+  }
   .reconnect-badge {
     /* No backdrop-filter — same fix as .filter-pill above, applied here
        preemptively (this only shows during an active retry, so its own
@@ -534,6 +544,21 @@
   /* balloon-pop bounce on selection — overshoot then settle, not a flat jump */
   @keyframes pinPop { 0% { transform: scale(1); } 45% { transform: scale(1.38); } 70% { transform: scale(1.05); } 100% { transform: scale(1.2); } }
   .pin-el.selected .pin-inner { animation: pinPop 0.4s cubic-bezier(.32,1.6,.5,1) both; }
+  /* The pop above is a one-time cue on the moment of selection — once it
+     finishes playing, nothing distinguished the selected pin from the
+     dozen identical dots/icons around it, especially mid-swipe-session
+     where most pins have already collapsed to the same small dot. This is
+     what stays visibly different for as long as a pin is selected: real
+     weight added to the shape itself (bigger, heavier drop shadow) —
+     no ring/halo shape added around it, and no color or state change,
+     every pin keeps its own real color/category/fresh-aged look untouched. */
+  .pin-el.selected .dot-el {
+    width: 14px; height: 14px;
+    box-shadow: 0 2px 5px rgba(43,43,43,0.5), 0 1px 2px rgba(90,60,30,0.3);
+  }
+  .pin-el.selected:not(.dotstate) .icon-svg {
+    filter: drop-shadow(0 2px 5px rgba(43,43,43,0.55)) drop-shadow(0 0 1px rgba(245,235,224,0.9));
+  }
 
   /* ambient idle breathing — only for revealed, non-loading, non-dot pins */
   @keyframes breathe { 0%,100% { transform: scale(1); } 50% { transform: scale(1.045); } }
@@ -917,6 +942,10 @@
     box-shadow: 0 14px 34px rgba(30,25,15,0.2);
     transform: translateY(120%);
     cursor: pointer;
+    /* Without this, a touchscreen can interpret a horizontal drag here as
+       a native pan/scroll attempt and cancel the pointer sequence (fires
+       pointercancel) before the swipe gesture's own JS ever resolves it. */
+    touch-action: none;
   }
   .sheet-handle { width: 34px; height: 4px; background: var(--aged); border-radius: 3px; margin: 0 auto 14px; }
   .sheet-tag {
@@ -964,6 +993,107 @@
   /* Publisher name in the stamp itself ("Source: Reuters") rather than a
      bare "Source" — same stamp, same function, just says who it's from. */
   .sheet-src .who { color: var(--ink-strong); font-weight: 700; }
+
+  /* Sticky-note-pad stack: a permanent, always-there peek of the next 1-2
+     real upcoming stories, each at its own slight rotation/offset —
+     same hand-placed, slightly-askew feel as the app's existing
+     stamps/badges, not a perfectly aligned deck. Reuses #sheet's own
+     .sheet-handle/.sheet-tag/.sheet-category/.sheet-ts/.sheet-rule/
+     .sheet-title/.sheet-sub/.sheet-src classes for its inner content
+     (see renderSwipePeekStack) so these are pixel-identical mini-replicas
+     of the real card, not independently-styled stand-ins. Lower z-index
+     than #sheet (9) and no pointer events — purely a backdrop cue, the
+     actual navigation only ever happens via #sheet's own drag. Hidden
+     with #sheet (same .open toggle) rather than having independent
+     visibility logic. */
+  .sheet-peek {
+    position: absolute; left: 50%; bottom: 18px; z-index: 7;
+    width: min(440px, calc(100% - 32px));
+    background: #fffdf8; border-top: 3px solid var(--pin-ink);
+    border-radius: 4px 4px 18px 18px; box-shadow: 0 10px 26px rgba(30,25,15,0.14);
+    padding: 12px 20px 20px;
+    pointer-events: none; opacity: 0; transition: opacity 0.2s ease;
+  }
+  #sheetBackdrop.open ~ .sheet-peek { opacity: 1; }
+  /* Negative Y — pokes out ABOVE and to the side of the front card's top
+     edge, like the next page of a pad fanned out behind. #sheet sits only
+     18px off the real device bottom edge, so there's no room to peek
+     downward from an identical anchor — only up/sideways is visible
+     before hitting the screen edge.
+     No translate/rotate here on purpose — during a forward swipe these
+     layers need to visibly animate INTO the front/peek-1 slot and then
+     reset, and #sheet's own CSS comment already covers why mixing a
+     static CSS transform with JS-driven resets causes real bugs. GSAP
+     owns their resting offset too (see PEEK1_REST/PEEK2_REST, applied via
+     gsap.set on load and after every swipe), just like #sheet's y. */
+  .sheet-peek-1 { z-index: 8; }
+  .sheet-peek-2 { z-index: 7; }
+
+  /* One-time (ever) finger-swipe hint. Independent of the app's own
+     onboarding/walkthrough flag — see SWIPE_HINT_SEEN_KEY. */
+  /* Full-screen — dims the story card behind it into a modal backdrop
+     while the hint shows (same rgba(43,43,43,0.15) tint .pts-backdrop
+     uses for the points panel) rather than leaving the card's own text
+     fully legible and clashing with the hint on top of it. The actual
+     visible hint is .swipe-hint-content, positioned separately (via JS,
+     over the card's own resting position) so it reads as "this is the
+     thing to swipe," not a generic screen-center tooltip floating
+     nowhere near the card. */
+  .swipe-hint-overlay {
+    position: fixed; inset: 0; z-index: 20; pointer-events: none;
+    background: rgba(43,43,43,0.15);
+    opacity: 0; transition: opacity 0.25s ease;
+  }
+  .swipe-hint-overlay.show { opacity: 1; pointer-events: auto; }
+  .swipe-hint-content {
+    position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+  }
+  .swipe-hint-stage { position: relative; width: 140px; height: 60px; }
+  .swipe-hint-finger, .swipe-hint-trail {
+    position: absolute; top: 50%; left: 50%; width: 26px; height: 34px;
+    background: #fffdf8; border: 2px solid var(--pin-ink); border-radius: 13px 13px 15px 15px;
+    box-shadow: 0 6px 14px rgba(30,25,15,0.25);
+    animation: swipeHintFinger 2.6s ease-in-out infinite;
+  }
+  .swipe-hint-trail { border-color: transparent; background: rgba(255,253,248,0.35); box-shadow: none; }
+  .swipe-hint-trail.t1 { animation-delay: -0.09s; opacity: 0.4; }
+  .swipe-hint-trail.t2 { animation-delay: -0.18s; opacity: 0.22; }
+  /* Two arcs, opposite directions — "swipe left" (right->left) then
+     "swipe right" (left->right), each fully visible start-to-finish,
+     opacity only ever changing while stationary at an endpoint. The
+     second arc continues from exactly where the first one stopped (left),
+     so there's no snap/reposition between them — only the loop seam
+     (100% -> 0%) re-teleports, and only while invisible and at the same
+     resting point (right) both frames already share. */
+  @keyframes swipeHintFinger {
+    0%   { transform: translate(-50%, -50%) translateX(34px); opacity: 1; }
+    38%  { transform: translate(-50%, -50%) translateX(-34px); opacity: 1; }
+    46%  { transform: translate(-50%, -50%) translateX(-34px); opacity: 0; }
+    50%  { transform: translate(-50%, -50%) translateX(-34px); opacity: 0; }
+    56%  { transform: translate(-50%, -50%) translateX(-34px); opacity: 1; }
+    88%  { transform: translate(-50%, -50%) translateX(34px); opacity: 1; }
+    96%  { transform: translate(-50%, -50%) translateX(34px); opacity: 0; }
+    100% { transform: translate(-50%, -50%) translateX(34px); opacity: 0; }
+  }
+  /* Matches .peek-banner's established look (cream card, ink border,
+     Fredoka) rather than a generic dark monospace tooltip pill — this is
+     the app's own language for a short instructional callout over the
+     map, reused instead of inventing new chrome. */
+  .swipe-hint-text {
+    font-family: 'Fredoka', sans-serif; font-weight: 600; font-size: 13px;
+    color: #1c1c1c; background: #fffdf8; border: 1.5px solid var(--pin-ink);
+    padding: 7px 14px; border-radius: 4px; white-space: nowrap;
+    box-shadow: 0 2px 10px rgba(90,60,30,0.15);
+  }
+  .swipe-toast {
+    position: fixed; left: 50%; bottom: calc(100px + env(safe-area-inset-bottom));
+    translate: -50% 0; z-index: 21; background: rgba(43,43,43,0.92); color: #fffdf8;
+    font-family: 'IBM Plex Mono', monospace; font-size: 12.5px; letter-spacing: 0.02em;
+    padding: 9px 16px; border-radius: 20px; opacity: 0; transition: opacity 0.25s ease;
+    pointer-events: none;
+  }
+  .swipe-toast.show { opacity: 1; }
   /* Sits on the sheet's own top-right corner, half overlapping the edge —
      visible the instant the sheet opens, independent of the tag row's own
      layout, and deliberately bolder (filled, not outline) than the quiet
@@ -1274,6 +1404,7 @@
   <div class="peek-slot" id="peekSlot"><div class="peek-lottie" id="peekLottie"></div></div>
   <div class="peek-banner" id="peekBanner">I can sniff out what's near you — tap to allow location</div>
   <div class="reconnect-badge" id="reconnectBadge"><span class="reconnect-dot"></span>Reconnecting…</div>
+  <div class="debug-zoom-badge" id="debugZoomBadge" style="display:none;">zoom: —</div>
   <div class="points-badge" id="pointsBadge">
     <svg class="pts-ring-svg" viewBox="0 0 44 44">
       <circle class="pts-ring-track" cx="22" cy="22" r="18"/>
@@ -1543,6 +1674,38 @@
   <div class="sheet-title" id="sheetTitle">—</div>
   <div class="sheet-sub" id="sheetSub">—</div>
   <a class="sheet-src" id="sheetSrc" href="#" target="_blank" rel="noopener" onclick="event.stopPropagation()">Source</a>
+</div>
+<div class="sheet-peek sheet-peek-1" id="sheetPeek1">
+  <div class="sheet-handle"></div>
+  <div class="sheet-tag">
+    <span class="sheet-category" id="sheetPeek1Tag">News</span>
+    <span class="sheet-ts" id="sheetPeek1Ts">—</span>
+  </div>
+  <hr class="sheet-rule">
+  <div class="sheet-title" id="sheetPeek1Title">—</div>
+  <div class="sheet-sub" id="sheetPeek1Sub">—</div>
+  <div class="sheet-src" id="sheetPeek1Src">Source: —</div>
+</div>
+<div class="sheet-peek sheet-peek-2" id="sheetPeek2">
+  <div class="sheet-handle"></div>
+  <div class="sheet-tag">
+    <span class="sheet-category" id="sheetPeek2Tag">News</span>
+    <span class="sheet-ts" id="sheetPeek2Ts">—</span>
+  </div>
+  <hr class="sheet-rule">
+  <div class="sheet-title" id="sheetPeek2Title">—</div>
+  <div class="sheet-sub" id="sheetPeek2Sub">—</div>
+  <div class="sheet-src" id="sheetPeek2Src">Source: —</div>
+</div>
+<div class="swipe-hint-overlay" id="swipeHintOverlay">
+  <div class="swipe-hint-content" id="swipeHintContent">
+    <div class="swipe-hint-stage">
+      <div class="swipe-hint-trail t2"></div>
+      <div class="swipe-hint-trail t1"></div>
+      <div class="swipe-hint-finger"></div>
+    </div>
+    <div class="swipe-hint-text">Swipe left or right for next news</div>
+  </div>
 </div>
 
 <script id="sheetAgeOldData" type="application/json">{"v":"5.5.6","fr":30,"ip":0,"op":300,"w":400,"h":400,"nm":"Shape_Moon","ddd":0,"assets":[],"layers":[{"ddd":0,"ind":1,"ty":4,"nm":"âStar_Aâè½®å»","sr":1,"ks":{"o":{"a":0,"k":100,"ix":11},"r":{"a":0,"k":0,"ix":10},"p":{"a":0,"k":[287.844,254.658,0],"ix":2},"a":{"a":0,"k":[17.896,18.372,0],"ix":1},"s":{"a":1,"k":[{"i":{"x":[0.4,0.4,0.4],"y":[1,1,1]},"o":{"x":[0.6,0.6,0.6],"y":[0,0,0]},"t":0,"s":[0,0,100]},{"t":20,"s":[100,100,100]}],"ix":6,"x":"var $bm_rt;\n$bm_rt = loopOut('pingpong');"}},"ao":0,"shapes":[{"ty":"gr","it":[{"ind":0,"ty":"sh","ix":1,"ks":{"a":0,"k":{"i":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],"v":[[1.079,-5.722],[-10.669,-0.956],[0.276,5.472],[1.177,18.122],[10.669,9.703],[3.832,-18.122]],"c":true},"ix":2},"nm":"è·¯å¾ 1","mn":"ADBE Vector Shape - Group","hd":false},{"ty":"fl","c":{"a":0,"k":[0.6745098039215687,0.6745098039215687,0.6745098039215687,1],"ix":4},"o":{"a":0,"k":100,"ix":5},"r":1,"bm":0,"nm":"å¡«å 1","mn":"ADBE Vector Graphic - Fill","hd":false},{"ty":"tr","p":{"a":0,"k":[10.919,18.372],"ix":2},"a":{"a":0,"k":[0,0],"ix":1},"s":{"a":0,"k":[100,100],"ix":3},"r":{"a":0,"k":0,"ix":6},"o":{"a":0,"k":100,"ix":7},"sk":{"a":0,"k":0,"ix":4},"sa":{"a":0,"k":0,"ix":5},"nm":"åæ¢"}],"nm":"ç» 1","np":2,"cix":2,"bm":0,"ix":1,"mn":"ADBE Vector Group","hd":false},{"ty":"gr","it":[{"ind":0,"ty":"sh","ix":1,"ks":{"a":0,"k":{"i":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],"v":[[10.396,-6.972],[-2.232,-5.744],[-10.396,-15.443],[-3.559,12.381],[8.757,15.443],[3.68,3.816]],"c":true},"ix":2},"nm":"è·¯å¾ 1","mn":"ADBE Vector Shape - Group","hd":false},{"ty":"fl","c":{"a":0,"k":[0.7215686274509804,0.7215686274509804,0.7215686274509804,1],"ix":4},"o":{"a":0,"k":100,"ix":5},"r":1,"bm":0,"nm":"å¡«å 1","mn":"ADBE Vector Graphic - Fill","hd":false},{"ty":"tr","p":{"a":0,"k":[25.147,15.695],"ix":2},"a":{"a":0,"k":[0,0],"ix":1},"s":{"a":0,"k":[100,100],"ix":3},"r":{"a":0,"k":0,"ix":6},"o":{"a":0,"k":100,"ix":7},"sk":{"a":0,"k":0,"ix":4},"sa":{"a":0,"k":0,"ix":5},"nm":"åæ¢"}],"nm":"ç» 2","np":2,"cix":2,"bm":0,"ix":2,"mn":"ADBE Vector Group","hd":false}],"ip":0,"op":300,"st":0,"bm":0},{"ddd":0,"ind":2,"ty":4,"nm":"âStar_Bâè½®å»","sr":1,"ks":{"o":{"a":0,"k":100,"ix":11},"r":{"a":0,"k":0,"ix":10},"p":{"a":0,"k":[179.812,141.538,0],"ix":2},"a":{"a":0,"k":[13.691,14.079,0],"ix":1},"s":{"a":1,"k":[{"i":{"x":[0.7,0.7,0.7],"y":[1,1,1]},"o":{"x":[0.3,0.3,0.3],"y":[0,0,0]},"t":2,"s":[0,0,100]},{"t":22,"s":[100,100,100]}],"ix":6,"x":"var $bm_rt;\n$bm_rt = loopOut('pingpong');"}},"ao":0,"shapes":[{"ty":"gr","it":[{"ind":0,"ty":"sh","ix":1,"ks":{"a":0,"k":{"i":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],"v":[[0.833,-4.371],[-8.131,-0.742],[0.208,4.152],[0.907,13.828],[8.131,7.411],[2.927,-13.828]],"c":true},"ix":2},"nm":"è·¯å¾ 1","mn":"ADBE Vector Shape - Group","hd":false},{"ty":"fl","c":{"a":0,"k":[0.6745098039215687,0.6745098039215687,0.6745098039215687,1],"ix":4},"o":{"a":0,"k":100,"ix":5},"r":1,"bm":0,"nm":"å¡«å 1","mn":"ADBE Vector Graphic - Fill","hd":false},{"ty":"tr","p":{"a":0,"k":[8.38,14.079],"ix":2},"a":{"a":0,"k":[0,0],"ix":1},"s":{"a":0,"k":[100,100],"ix":3},"r":{"a":0,"k":0,"ix":6},"o":{"a":0,"k":100,"ix":7},"sk":{"a":0,"k":0,"ix":4},"sa":{"a":0,"k":0,"ix":5},"nm":"åæ¢"}],"nm":"ç» 1","np":2,"cix":2,"bm":0,"ix":1,"mn":"ADBE Vector Group","hd":false},{"ty":"gr","it":[{"ind":0,"ty":"sh","ix":1,"ks":{"a":0,"k":{"i":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],"v":[[7.913,-5.31],[-1.708,-4.373],[-7.913,-11.787],[-2.708,9.453],[6.671,11.787],[2.833,2.897]],"c":true},"ix":2},"nm":"è·¯å¾ 1","mn":"ADBE Vector Shape - Group","hd":false},{"ty":"fl","c":{"a":0,"k":[0.7215686274509804,0.7215686274509804,0.7215686274509804,1],"ix":4},"o":{"a":0,"k":100,"ix":5},"r":1,"bm":0,"nm":"å¡«å 1","mn":"ADBE Vector Graphic - Fill","hd":false},{"ty":"tr","p":{"a":0,"k":[19.219,12.037],"ix":2},"a":{"a":0,"k":[0,0],"ix":1},"s":{"a":0,"k":[100,100],"ix":3},"r":{"a":0,"k":0,"ix":6},"o":{"a":0,"k":100,"ix":7},"sk":{"a":0,"k":0,"ix":4},"sa":{"a":0,"k":0,"ix":5},"nm":"åæ¢"}],"nm":"ç» 2","np":2,"cix":2,"bm":0,"ix":2,"mn":"ADBE Vector Group","hd":false}],"ip":0,"op":300,"st":0,"bm":0},{"ddd":0,"ind":3,"ty":4,"nm":"âStra_Câè½®å»","sr":1,"ks":{"o":{"a":0,"k":100,"ix":11},"r":{"a":0,"k":0,"ix":10},"p":{"a":0,"k":[111.414,181.38,0],"ix":2},"a":{"a":0,"k":[16.187,15.558,0],"ix":1},"s":{"a":1,"k":[{"i":{"x":[0.2,0.2,0.2],"y":[1,1,1]},"o":{"x":[0.8,0.8,0.8],"y":[0,0,0]},"t":5,"s":[0,0,100]},{"t":25,"s":[100,100,100]}],"ix":6,"x":"var $bm_rt;\n$bm_rt = loopOut('pingpong');"}},"ao":0,"shapes":[{"ty":"gr","it":[{"ind":0,"ty":"sh","ix":1,"ks":{"a":0,"k":{"i":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],"v":[[2.906,-4.905],[-7.107,-9.797],[-4.879,1.116],[-12.616,9.143],[-1.559,10.386],[12.616,-10.386]],"c":true},"ix":2},"nm":"è·¯å¾ 1","mn":"ADBE Vector Shape - Group","hd":false},{"ty":"fl","c":{"a":0,"k":[0.6745098039215687,0.6745098039215687,0.6745098039215687,1],"ix":4},"o":{"a":0,"k":100,"ix":5},"r":1,"bm":0,"nm":"å¡«å 1","mn":"ADBE Vector Graphic - Fill","hd":false},{"ty":"tr","p":{"a":0,"k":[12.866,10.636],"ix":2},"a":{"a":0,"k":[0,0],"ix":1},"s":{"a":0,"k":[100,100],"ix":3},"r":{"a":0,"k":0,"ix":6},"o":{"a":0,"k":100,"ix":7},"sk":{"a":0,"k":0,"ix":4},"sa":{"a":0,"k":0,"ix":5},"nm":"åæ¢"}],"nm":"ç» 1","np":2,"cix":2,"bm":0,"ix":1,"mn":"ADBE Vector Group","hd":false},{"ty":"gr","it":[{"ind":0,"ty":"sh","ix":1,"ks":{"a":0,"k":{"i":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],"o":[[0,0],[0,0],[0,0],[0,0],[0,0],[0,0]],"v":[[10.406,3.253],[2.218,-4.29],[3.758,-15.307],[-10.406,5.464],[-5.188,15.307],[-0.559,5.186]],"c":true},"ix":2},"nm":"è·¯å¾ 1","mn":"ADBE Vector Shape - Group","hd":false},{"ty":"fl","c":{"a":0,"k":[0.7215686274509804,0.7215686274509804,0.7215686274509804,1],"ix":4},"o":{"a":0,"k":100,"ix":5},"r":1,"bm":0,"nm":"å¡«å 1","mn":"ADBE Vector Graphic - Fill","hd":false},{"ty":"tr","p":{"a":0,"k":[21.718,15.558],"ix":2},"a":{"a":0,"k":[0,0],"ix":1},"s":{"a":0,"k":[100,100],"ix":3},"r":{"a":0,"k":0,"ix":6},"o":{"a":0,"k":100,"ix":7},"sk":{"a":0,"k":0,"ix":4},"sa":{"a":0,"k":0,"ix":5},"nm":"åæ¢"}],"nm":"ç» 2","np":2,"cix":2,"bm":0,"ix":2,"mn":"ADBE Vector Group","hd":false}],"ip":0,"op":300,"st":0,"bm":0},{"ddd":0,"ind":4,"ty":4,"nm":"âMoonâè½®å»","sr":1,"ks":{"o":{"a":0,"k":100,"ix":11},"r":{"a":1,"k":[{"i":{"x":[0.4],"y":[1]},"o":{"x":[0.6],"y":[0]},"t":0,"s":[-30]},{"t":20,"s":[0]}],"ix":10,"x":"var $bm_rt;\n$bm_rt = loopOut('pingpong');"},"p":{"a":0,"k":[200.537,185.393,0],"ix":2},"a":{"a":0,"k":[69.713,69.726,0],"ix":1},"s":{"a":0,"k":[100,100,100],"ix":6}},"ao":0,"shapes":[{"ty":"gr","it":[{"ind":0,"ty":"sh","ix":1,"ks":{"a":0,"k":{"i":[[0,1.51],[1.517,0],[0,-1.504],[-1.51,0]],"o":[[0,-1.504],[-1.51,0],[0,1.51],[1.517,0]],"v":[[2.694,0.009],[0.016,-2.701],[-2.694,0.009],[0.016,2.701]],"c":true},"ix":2},"nm":"è·¯å¾ 1","mn":"ADBE Vector Shape - Group","hd":false},{"ty":"fl","c":{"a":0,"k":[0.8,0.8,0.8,1],"ix":4},"o":{"a":0,"k":100,"ix":5},"r":1,"bm":0,"nm":"å¡«å 1","mn":"ADBE Vector Graphic - Fill","hd":false},{"ty":"tr","p":{"a":0,"k":[46.276,123.959],"ix":2},"a":{"a":0,"k":[0,0],"ix":1},"s":{"a":0,"k":[100,100],"ix":3},"r":{"a":0,"k":0,"ix":6},"o":{"a":0,"k":100,"ix":7},"sk":{"a":0,"k":0,"ix":4},"sa":{"a":0,"k":0,"ix":5},"nm":"åæ¢"}],"nm":"ç» 1","np":2,"cix":2,"bm":0,"ix":1,"mn":"ADBE Vector Group","hd":false},{"ty":"gr","it":[{"ind":0,"ty":"sh","ix":1,"ks":{"a":0,"k":{"i":[[0,2.334],[2.328,0],[0,-2.343],[-2.328,0]],"o":[[0,-2.343],[-2.328,0],[0,2.334],[2.328,0]],"v":[[4.229,0.007],[-0.001,-4.215],[-4.229,0.007],[-0.001,4.215]],"c":true},"ix":2},"nm":"è·¯å¾ 1","mn":"ADBE Vector Shape - Group","hd":false},{"ty":"fl","c":{"a":0,"k":[0.8,0.8,0.8,1],"ix":4},"o":{"a":0,"k":100,"ix":5},"r":1,"bm":0,"nm":"å¡«å 1","mn":"ADBE Vector Graphic - Fill","hd":false},{"ty":"tr","p":{"a":0,"k":[126.278,54.828],"ix":2},"a":{"a":0,"k":[0,0],"ix":1},"s":{"a":0,"k":[100,100],"ix":3},"r":{"a":0,"k":0,"ix":6},"o":{"a":0,"k":100,"ix":7},"sk":{"a":0,"k":0,"ix":4},"sa":{"a":0,"k":0,"ix":5},"nm":"åæ¢"}],"nm":"ç» 2","np":2,"cix":2,"bm":0,"ix":2,"mn":"ADBE Vector Group","hd":false},{"ty":"gr","it":[{"ind":0,"ty":"sh","ix":1,"ks":{"a":0,"k":{"i":[[0,2.758],[2.759,0],[0,-2.757],[-2.758,0]],"o":[[0,-2.757],[-2.758,0],[0,2.758],[2.759,0]],"v":[[4.988,-0.01],[0.02,-4.989],[-4.988,-0.01],[0.02,4.989]],"c":true},"ix":2},"nm":"è·¯å¾ 1","mn":"ADBE Vector Shape - Group","hd":false},{"ty":"fl","c":{"a":0,"k":[0.8,0.8,0.8,1],"ix":4},"o":{"a":0,"k":100,"ix":5},"r":1,"bm":0,"nm":"å¡«å 1","mn":"ADBE Vector Graphic - Fill","hd":false},{"ty":"tr","p":{"a":0,"k":[81.766,105.714],"ix":2},"a":{"a":0,"k":[0,0],"ix":1},"s":{"a":0,"k":[100,100],"ix":3},"r":{"a":0,"k":0,"ix":6},"o":{"a":0,"k":100,"ix":7},"sk":{"a":0,"k":0,"ix":4},"sa":{"a":0,"k":0,"ix":5},"nm":"åæ¢"}],"nm":"ç» 3","np":2,"cix":2,"bm":0,"ix":3,"mn":"ADBE Vector Group","hd":false},{"ty":"gr","it":[{"ind":0,"ty":"sh","ix":1,"ks":{"a":0,"k":{"i":[[3.02,1.939],[0,-2.585],[6.049,0],[1.667,1.068],[-3.409,0],[0,6.029]],"o":[[1.469,1.86],[0,6.056],[-2.169,0],[1.977,2.546],[6.049,0],[0,-3.892]],"v":[[4.661,-10.083],[7.02,-3.275],[-3.877,7.648],[-9.739,5.934],[-1.238,10.083],[9.739,-0.848]],"c":true},"ix":2},"nm":"è·¯å¾ 1","mn":"ADBE Vector Shape - Group","hd":false},{"ty":"fl","c":{"a":0,"k":[0.5647058823529412,0.5647058823529412,0.5647058823529412,1],"ix":4},"o":{"a":0,"k":100,"ix":5},"r":1,"bm":0,"nm":"å¡«å 1","mn":"ADBE Vector Graphic - Fill","hd":false},{"ty":"tr","p":{"a":0,"k":[65.452,120.944],"ix":2},"a":{"a":0,"k":[0,0],"ix":1},"s":{"a":0,"k":[100,100],"ix":3},"r":{"a":0,"k":0,"ix":6},"o":{"a":0,"k":100,"ix":7},"sk":{"a":0,"k":0,"ix":4},"sa":{"a":0,"k":0,"ix":5},"nm":"åæ¢"}],"nm":"ç» 4","np":2,"cix":2,"bm":0,"ix":4,"mn":"ADBE Vector Group","hd":false},{"ty":"gr","it":[{"ind":0,"ty":"sh","ix":1,"ks":{"a":0,"k":{"i":[[0,6.021],[6.056,0],[0,-6.049],[-5.975,0]],"o":[[0,-6.049],[-5.975,0],[0,6.021],[6.056,0]],"v":[[10.941,0],[-0.036,-10.937],[-10.941,0],[-0.036,10.937]],"c":true},"ix":2},"nm":"è·¯å¾ 1","mn":"ADBE Vector Shape - Group","hd":false},{"ty":"fl","c":{"a":0,"k":[0.8,0.8,0.8,1],"ix":4},"o":{"a":0,"k":100,"ix":5},"r":1,"bm":0,"nm":"å¡«å 1","mn":"ADBE Vector Graphic - Fill","hd":false},{"ty":"tr","p":{"a":0,"k":[64.25,120.097],"ix":2},"a":{"a":0,"k":[0,0],"ix":1},"s":{"a":0,"k":[100,100],"ix":3},"r":{"a":0,"k":0,"ix":6},"o":{"a":0,"k":100,"ix":7},"sk":{"a":0,"k":0,"ix":4},"sa":{"a":0,"k":0,"ix":5},"nm":"åæ¢"}],"nm":"ç» 5","np":2,"cix":2,"bm":0,"ix":5,"mn":"ADBE Vector Group","hd":false},{"ty":"gr","it":[{"ind":0,"ty":"sh","ix":1,"ks":{"a":0,"k":{"i":[[22.867,12.596],[0,-12.876],[40.891,0],[10.549,5.789],[-27.941,0],[0,40.853]],"o":[[5.782,10.567],[0,40.886],[-12.868,0],[12.597,22.908],[40.891,0],[0,-28.002]],"v":[[31.054,-69.476],[40.151,-33.905],[-33.884,40.102],[-69.462,31.033],[-4.564,69.476],[69.462,-4.538]],"c":true},"ix":2},"nm":"è·¯å¾ 1","mn":"ADBE Vector Shape - Group","hd":false},{"ty":"fl","c":{"a":0,"k":[0.7215686274509804,0.7215686274509804,0.7215686274509804,1],"ix":4},"o":{"a":0,"k":100,"ix":5},"r":1,"bm":0,"nm":"å¡«å 1","mn":"ADBE Vector Graphic - Fill","hd":false},{"ty":"tr","p":{"a":0,"k":[69.712,69.726],"ix":2},"a":{"a":0,"k":[0,0],"ix":1},"s":{"a":0,"k":[100,100],"ix":3},"r":{"a":0,"k":0,"ix":6},"o":{"a":0,"k":100,"ix":7},"sk":{"a":0,"k":0,"ix":4},"sa":{"a":0,"k":0,"ix":5},"nm":"åæ¢"}],"nm":"ç» 6","np":2,"cix":2,"bm":0,"ix":6,"mn":"ADBE Vector Group","hd":false}],"ip":0,"op":300,"st":0,"bm":0}],"markers":[]}</script>
@@ -3325,6 +3488,79 @@ function jitteredLatLng(nb) {
   return [nb.lon + (Math.random() - 0.5) * spread, nb.lat + (Math.random() - 0.5) * spread];
 }
 
+// ---------------- swipe-between-stories feature ----------------
+// DEBUG/LOCAL ONLY — the swipe feature is validated against a fixed set of
+// fake stories with real, deliberately-clustered Bangalore coordinates
+// (two tight neighborhood clusters + one far outlier) so the nearest-
+// neighbor chain below has something real to chain through, instead of
+// real crawler/Serper/Claude-backed feed data. Gated to _isLocalHost so
+// this can never run against the deployed site even if left in by
+// mistake. Swap this out once the feature graduates to real feed data.
+const SWIPE_DUMMY_PINS = _isLocalHost;
+function buildDummySwipeStories() {
+  const now = new Date().toISOString();
+  const raw = [
+    { id: 'sw-1', category: 'news', neighborhood: 'Indiranagar', lng: 77.6400, lat: 12.9780, headline: 'Metro extension work to shut 100ft Road for 3 nights', subtitle: 'BMRCL crews move in after 11pm; daytime traffic unaffected.', source_name: 'Deccan Herald' },
+    { id: 'sw-2', category: 'event', neighborhood: 'Indiranagar', lng: 77.6410, lat: 12.9790, headline: 'Weekend flea market returns to Indiranagar club grounds', subtitle: 'Over 60 stalls confirmed, gates open 11am Saturday.', source_name: 'Bangalore Mirror' },
+    { id: 'sw-3', category: 'crime', neighborhood: 'Koramangala', lng: 77.6200, lat: 12.9350, headline: 'Chain-snatching reported near Koramangala 80 Feet Road', subtitle: 'Police say two incidents in the same week, patrols stepped up.', source_name: 'Times of India' },
+    { id: 'sw-4', category: 'business', neighborhood: 'Koramangala', lng: 77.6210, lat: 12.9360, headline: 'Popular cloud-kitchen chain shuts Koramangala outlet', subtitle: 'Staff cite rent hikes; two other city outlets stay open.', source_name: 'The Hindu' },
+    { id: 'sw-5', category: 'civic', neighborhood: 'Koramangala', lng: 77.6230, lat: 12.9340, headline: 'BWSSB flags low pressure across Koramangala 5th Block', subtitle: 'Tanker supply arranged while a valve repair is underway.', source_name: 'Citizen Matters' },
+    { id: 'sw-6', category: 'traffic', neighborhood: 'Whitefield', lng: 77.7500, lat: 12.9700, headline: 'ORR flyover ramp near Whitefield reopens after repair', subtitle: 'Closed since Monday; morning backups expected to ease today.', source_name: 'Deccan Herald' },
+    { id: 'sw-7', category: 'news', neighborhood: 'Whitefield', lng: 77.7520, lat: 12.9690, headline: 'New tech park gate on Whitefield Main Road opens to traffic', subtitle: 'Meant to ease the ITPL junction crush during peak hours.', source_name: 'Bangalore Mirror' },
+    { id: 'sw-8', category: 'protest', neighborhood: 'Indiranagar', lng: 77.6390, lat: 12.9770, headline: 'Residents’ group protests tree felling on CMH Road', subtitle: 'BBMP says felling is tied to the ongoing footpath widening.', source_name: 'The Hindu' },
+  ];
+  return raw.map(r => ({
+    id: r.id, category: r.category, neighborhood: r.neighborhood,
+    headline: r.headline, subtitle: r.subtitle,
+    source_name: r.source_name, source_url: 'https://example.com/' + r.id,
+    fetched_at: now, _pos: [r.lng, r.lat],
+  }));
+}
+
+function haversineMeters(a, b) {
+  const R = 6371000;
+  const toRad = d => d * Math.PI / 180;
+  const dLat = toRad(b[1] - a[1]);
+  const dLng = toRad(b[0] - a[0]);
+  const lat1 = toRad(a[1]), lat2 = toRad(b[1]);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(lat1) * Math.cos(lat2) * Math.sin(dLng / 2) ** 2;
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+// Greedy nearest-neighbor chain starting at originItem, through every
+// OTHER currently-eligible item (unread, or the swipe feature's own
+// already-visited-this-session set — see buildSwipePath below). Excluding
+// visited nodes from the remaining pool (independent of which one is
+// "nearest") is what guarantees full coverage — the chain can never revisit
+// or strand an item, it just decides the ORDER full coverage happens in.
+function buildNearestNeighborPath(originItem, eligibleItems) {
+  const remaining = eligibleItems.filter(it => it.id !== originItem.id);
+  const path = [originItem];
+  let current = originItem;
+  while (remaining.length) {
+    let bestIdx = 0, bestDist = Infinity;
+    for (let i = 0; i < remaining.length; i++) {
+      const d = haversineMeters(current._pos, remaining[i]._pos);
+      if (d < bestDist) { bestDist = d; bestIdx = i; }
+    }
+    current = remaining.splice(bestIdx, 1)[0];
+    path.push(current);
+  }
+  return path;
+}
+
+// Fresh path built only when a genuinely new pin is tapped directly on the
+// map (see openSheet's `viaSwipe` param) — excludes already-read pins so a
+// new tap never re-threads old news, except the tapped pin itself always
+// anchors the path even though openSheet marks it read a moment later.
+// Once built, the path is frozen for this swipe session: swiping back to a
+// pin read earlier in the SAME session must still show it (per spec), so
+// swipeStep() never rebuilds or re-filters this array mid-session.
+function buildSwipePath(originItem) {
+  const pool = markers.map(m => m.item).filter(it => it.id === originItem.id || !readSet.has(it.id));
+  return buildNearestNeighborPath(originItem, pool);
+}
+
 function classify(item) {
   const age = Date.now() - new Date(item.fetched_at).getTime();
   return { fresh: age < FRESH_WINDOW_MS, aged: age > AGED_WINDOW_MS };
@@ -3630,6 +3866,21 @@ recenterBtnEl.addEventListener('click', (e) => {
 
 const sheetEl = document.getElementById('sheet');
 const backdropEl = document.getElementById('sheetBackdrop');
+const sheetPeek1El = document.getElementById('sheetPeek1');
+const sheetPeek2El = document.getElementById('sheetPeek2');
+// GSAP-owned resting transforms for the two peek layers (xPercent does the
+// same self-width centering the removed CSS `translate: -50% ...` used to
+// do, x/y/rotation are the per-layer fan-out). A forward swipe animates
+// peek-1 toward FRONT_REST and peek-2 toward PEEK1_REST — "the layer
+// behind slides into the slot in front of it" — then both reset back to
+// their own rest state in the same synchronous tick the front card's
+// content swaps in (see swipeStep), so nothing is ever visibly caught
+// mid-reset.
+const FRONT_REST = { xPercent: -50, x: 0, y: 0, rotation: 0 };
+const PEEK1_REST = { xPercent: -50, x: 7, y: -9, rotation: 2.2 };
+const PEEK2_REST = { xPercent: -50, x: -9, y: -16, rotation: -3 };
+gsap.set(sheetPeek1El, PEEK1_REST);
+gsap.set(sheetPeek2El, PEEK2_REST);
 
 // Age-tier icons on the sheet — both animations are instantiated once and
 // loop continuously; which one is visible is just a class toggle in
@@ -3650,7 +3901,28 @@ lottie.loadAnimation({
 // pick the dismiss animation and whether a point gets awarded.
 let sheetIsFirstRead = false;
 
-function openSheet(item, pinOuterEl) {
+// Fills the sheet's text content for `item` and does the read-state
+// bookkeeping (mark-read, selected-pin highlight swap) — shared by a fresh
+// tap-driven open AND by swipeStep() moving to a different story without
+// closing the sheet, so the two paths can never drift out of sync.
+const CATEGORY_LABEL = { news: 'News', event: 'Event', business: 'Business', civic: 'Civic', crime: 'Crime', protest: 'News', traffic: 'News' };
+// Publisher name if we have one, else fall back to the bare domain (strip
+// "www.") — either way the stamp names who it's actually from, not just a
+// generic "Source". Escaped even though source_name/domain is never really
+// attacker-facing in practice — it's still external data (LLM/Serper-
+// derived) going into innerHTML, so it gets the same treatment as any
+// other. Shared by the front card and the real-content peek cards behind
+// it (see renderSwipePeekStack) so the two can never disagree.
+function escapedSourceLabel(item) {
+  let sourceLabel = item.source_name;
+  if (!sourceLabel) {
+    try { sourceLabel = new URL(item.source_url).hostname.replace(/^www\./, ''); }
+    catch (e) { sourceLabel = 'the source'; }
+  }
+  return sourceLabel.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+function fillSheetContent(item, pinOuterEl) {
   if (selectedPin) selectedPin.outer.classList.remove('selected');
   selectedPin = markers.find(m => m.outer === pinOuterEl);
   if (selectedPin) pinOuterEl.classList.add('selected');
@@ -3659,37 +3931,58 @@ function openSheet(item, pinOuterEl) {
   interactionsSinceTopup++;
   maybeTopUpFeed();
 
-  const CATEGORY_LABEL = { news: 'News', event: 'Event', business: 'Business', civic: 'Civic', crime: 'Crime', protest: 'News', traffic: 'News' };
   document.getElementById('sheetTag').textContent = (CATEGORY_LABEL[item.category] || 'News') + (item.neighborhood ? ' · ' + item.neighborhood.replace(/_/g, ' ') : '');
   document.getElementById('sheetTs').textContent = freshnessLabel(item);
   document.getElementById('sheetTitle').textContent = item.headline;
   document.getElementById('sheetSub').textContent = item.subtitle;
   const sheetSrcEl = document.getElementById('sheetSrc');
   sheetSrcEl.href = item.source_url;
-  // Publisher name if we have one, else fall back to the bare domain
-  // (strip "www.") — either way the stamp names who it's actually from,
-  // not just a generic "Source".
-  let sourceLabel = item.source_name;
-  if (!sourceLabel) {
-    try { sourceLabel = new URL(item.source_url).hostname.replace(/^www\./, ''); }
-    catch (e) { sourceLabel = 'the source'; }
-  }
-  // Escaped even though source_name/domain is never really attacker-facing
-  // in practice — it's still external data (LLM/Serper-derived) going
-  // into innerHTML, so it gets the same treatment as any other.
-  const escapedLabel = sourceLabel.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  sheetSrcEl.innerHTML = `Source: <span class="who">${escapedLabel}</span>`;
+  sheetSrcEl.innerHTML = `Source: <span class="who">${escapedSourceLabel(item)}</span>`;
   const { fresh, aged } = classify(item);
   sheetAgeNewEl.classList.toggle('show', fresh);
   sheetAgeOldSlotEl.classList.toggle('show', aged);
 
-  backdropEl.classList.add('open');
-  gsap.killTweensOf(sheetEl);
-  gsap.fromTo(sheetEl, { y: '120%', opacity: 1 }, { y: '0%', duration: 0.5, ease: 'back.out(1.6)' });
-
   sheetIsFirstRead = !readSet.has(item.id);
   markRead(item.id);
-  if (selectedPin) selectedPin.paintDot();
+  // Deliberately NOT painting the pin as a read-state dot here — that
+  // used to happen the instant a pin was opened, which meant a pin you'd
+  // barely glanced at already looked "used up" on the map. The dot now
+  // only appears once there's an actual completion signal: swiping away
+  // (see swipeStep) or tapping Source (see the awaitingReturnFromSource
+  // listener below) — markRead/sheetIsFirstRead above still happen
+  // immediately as before, this only changes the pin's own visual.
+  renderSwipePeekStack();
+}
+
+// Swipe-session state — the path built for the currently-open sheet, and
+// where in it we are. Rebuilt only on a genuine new tap (see openSheet's
+// `viaSwipe` param); frozen for the rest of this sheet's lifetime so
+// swiping back through already-read pins from THIS session still works.
+let currentSwipePath = [];
+let currentSwipePos = 0;
+// Target zoom locked in on every direct pin tap — swiping only re-centers
+// the camera afterward, it never touches zoom again (see swipeStep).
+const SWIPE_DETAIL_ZOOM = 13.5;
+
+function openSheet(item, pinOuterEl, { viaSwipe = false } = {}) {
+  if (!viaSwipe) {
+    // A genuinely new tap on the map: lock the camera onto this pin at the
+    // fixed detail zoom and build a fresh nearest-neighbor path from here.
+    // Done BEFORE fillSheetContent (which renders the peek stack off
+    // currentSwipePath) — building it after left the very first sheet of
+    // a session rendering peek cards against the still-empty initial
+    // path, so the stack silently didn't appear until the next tap.
+    map.flyTo({ center: item._pos, zoom: SWIPE_DETAIL_ZOOM, duration: 900, essential: true });
+    currentSwipePath = buildSwipePath(item);
+    currentSwipePos = 0;
+  }
+
+  fillSheetContent(item, pinOuterEl);
+
+  backdropEl.classList.add('open');
+  gsap.killTweensOf(sheetEl);
+  gsap.fromTo(sheetEl, { y: '120%', x: '0%', rotation: 0, opacity: 1 }, { y: '0%', duration: 0.5, ease: 'back.out(1.6)' });
+  maybeShowSwipeHint();
 }
 
 // Balloon-pop dismiss: GSAP owns the sheet's transform/opacity end to end
@@ -3762,24 +4055,243 @@ document.addEventListener('visibilitychange', () => {
 // whether this was a first-time read: the balloon-pop + confetti burst is
 // the "you earned something" moment, so a reopened already-read pin just
 // fades away flat instead.
+// Settles the point for whichever story is currently open, if it was this
+// open's first-ever read and hasn't been awarded yet — the balloon-pop +1
+// celebration. Shared by closeSheet (leaving the sheet entirely) and
+// swipeStep (leaving the current card for the next one mid-session), so a
+// point earned by swiping gets the exact same treatment as one earned by
+// the original tap-and-dismiss flow, and is never silently skipped or
+// double-awarded (sheetIsFirstRead is consumed — set false right after).
+function awardIfPending() {
+  if (!sheetIsFirstRead) return;
+  sheetIsFirstRead = false;
+  const burstOrigin = sheetBurstOrigin();
+  fireBurst(burstOrigin);
+  setTimeout(() => awardPoint(burstOrigin), 280);
+}
+
 function closeSheet() {
   if (selectedPin) { selectedPin.outer.classList.remove('selected'); selectedPin = null; }
   gsap.killTweensOf(sheetEl);
   backdropEl.classList.remove('open');
   if (sheetIsFirstRead) {
-    const burstOrigin = sheetBurstOrigin();
-    fireBurst(burstOrigin); // the balloon pop — fires first
+    awardIfPending();
     gsap.timeline()
       .to(sheetEl, { opacity: 0, duration: 0.12, ease: 'power1.out' })
-      .set(sheetEl, { y: '120%', opacity: 1 }, '+=0.7'); // instant reset once the burst has settled
-    setTimeout(() => awardPoint(burstOrigin), 280); // then +1 lands right behind it, same spot
+      .set(sheetEl, { y: '120%', x: '0%', rotation: 0, opacity: 1 }, '+=0.7'); // instant reset once the burst has settled
   } else {
     gsap.to(sheetEl, { y: '120%', duration: 0.35, ease: 'power2.in' });
   }
+  currentSwipePath = [];
+  currentSwipePos = 0;
   dismissArrow();
 }
-sheetEl.addEventListener('click', () => closeSheet());
+
+// Tap-to-close vs. horizontal swipe-to-navigate share the same element, so
+// a pointer gesture is classified by how far it travels before release:
+// under the threshold is a tap (close, exactly like before); past it
+// horizontally is a swipe (navigate, see swipeStep). Starting on the
+// source link/share icon is ignored here — those already stopPropagation
+// their own clicks and have nothing to do with swipe navigation.
+const SWIPE_THRESHOLD_PX = 60;
+let sheetDragStartX = null, sheetDragStartY = null, sheetDragActive = false;
+sheetEl.addEventListener('pointerdown', (e) => {
+  if (e.target.closest('a, button')) return;
+  sheetDragStartX = e.clientX;
+  sheetDragStartY = e.clientY;
+  sheetDragActive = true;
+  // Without this, a fast horizontal swipe carries the pointer past
+  // #sheet's own (fairly small, bottom-anchored) bounds — pointer events
+  // normally target whatever element is physically under the cursor, so
+  // pointermove/pointerup silently stop reaching this listener the moment
+  // that happens, and the gesture never resolves (not even to a snap-back).
+  // Capturing pins every subsequent event from this pointer to #sheet
+  // regardless of where it travels on screen.
+  try { sheetEl.setPointerCapture(e.pointerId); } catch (err) {}
+});
+sheetEl.addEventListener('pointermove', (e) => {
+  if (!sheetDragActive || sheetDragStartX === null) return;
+  const dx = e.clientX - sheetDragStartX;
+  gsap.set(sheetEl, { x: dx, rotation: dx / 40 });
+});
+function endSheetDrag(e) {
+  if (!sheetDragActive || sheetDragStartX === null) { sheetDragActive = false; return; }
+  sheetDragActive = false;
+  try { sheetEl.releasePointerCapture(e.pointerId); } catch (err) {}
+  const dx = e.clientX - sheetDragStartX;
+  const dy = e.clientY - sheetDragStartY;
+  sheetDragStartX = null;
+  if (_isLocalHost) console.log('[swipe debug] dx', dx, 'dy', dy, '-> direction', dx < 0 ? 1 : -1, 'threshold passed?', Math.abs(dx) > SWIPE_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy));
+  if (Math.abs(dx) > SWIPE_THRESHOLD_PX && Math.abs(dx) > Math.abs(dy)) {
+    swipeStep(dx < 0 ? 1 : -1);
+  } else {
+    gsap.to(sheetEl, { x: '0%', rotation: 0, duration: 0.2, ease: 'power2.out' });
+    if (Math.abs(dx) < 8 && Math.abs(dy) < 8) closeSheet(); // genuine tap, not an aborted drag
+  }
+}
+sheetEl.addEventListener('pointerup', endSheetDrag);
+sheetEl.addEventListener('pointercancel', endSheetDrag);
 backdropEl.addEventListener('click', () => closeSheet());
+
+// Forward (next unread) tears the current card off to the side, revealing
+// the next one already waiting underneath — a quick exit, then the new
+// content is just already there. Backward (previous) is deliberately the
+// opposite feel: the previous card slides IN from the same edge the
+// forward exit flies toward, landing back on top, like pulling a card
+// back rather than discovering a new one. See SWIPE_THRESHOLD_PX's
+// comment for how a gesture resolves to `direction` (1 = next, -1 = prev).
+function swipeStep(direction) {
+  if (_isLocalHost) console.log('[swipe debug] swipeStep called, direction =', direction, 'pathLength =', currentSwipePath.length, 'pos before =', currentSwipePos);
+  if (currentSwipePath.length <= 1) {
+    gsap.to(sheetEl, { x: '0%', rotation: 0, duration: 0.2, ease: 'power2.out' });
+    showSwipeToast('No new news to show');
+    return;
+  }
+  awardIfPending(); // settle the card we're leaving before moving on
+  // Collapse the pin being left to its read-state dot now — see
+  // fillSheetContent's own comment for why this is deferred off "open" and
+  // onto an actual completion signal (swiping away, or tapping Source)
+  // instead.
+  if (selectedPin) selectedPin.paintDot();
+  const n = currentSwipePath.length;
+  currentSwipePos = ((currentSwipePos + direction) % n + n) % n; // loops both ends
+  const nextItem = currentSwipePath[currentSwipePos];
+  const nextPin = markers.find(m => m.item.id === nextItem.id);
+
+  // Center-only pan — no zoom key, so SWIPE_DETAIL_ZOOM stays locked.
+  if (nextPin) map.flyTo({ center: nextPin.marker.getLngLat(), duration: 500, essential: true });
+
+  gsap.killTweensOf(sheetEl);
+  if (direction === 1) {
+    // The whole stack moves together, not just the front card in
+    // isolation: while #sheet tears off to the left, peek-1 simultaneously
+    // slides into the vacated front slot and peek-2 slides into peek-1's
+    // slot — "the layer behind is revealing itself," a continuous
+    // conveyor motion instead of a static backdrop that only refreshes
+    // once the front card is already gone. All three tweens share the
+    // same duration/easing so they land in the same instant; the shared
+    // onComplete then swaps content + resets all three transforms
+    // together in one synchronous tick, so the moment peek-1 (still
+    // showing the outgoing "next" content) reaches the front slot, it's
+    // indistinguishable from #sheet already being there with that exact
+    // content — no separate flash where the swap itself is visible.
+    gsap.killTweensOf(sheetPeek1El);
+    gsap.killTweensOf(sheetPeek2El);
+    const exitX = '-140%';
+    gsap.to(sheetEl, { x: exitX, rotation: -8, duration: 0.22, ease: 'power2.in' });
+    gsap.to(sheetPeek1El, { ...FRONT_REST, duration: 0.22, ease: 'power2.in' });
+    gsap.to(sheetPeek2El, { ...PEEK1_REST, duration: 0.22, ease: 'power2.in', onComplete: () => {
+      fillSheetContent(nextItem, nextPin ? nextPin.outer : null);
+      gsap.set(sheetEl, { x: '0%', rotation: 0 });
+      gsap.set(sheetPeek1El, PEEK1_REST);
+      gsap.set(sheetPeek2El, PEEK2_REST);
+    } });
+  } else {
+    // The live drag (see pointermove above) already has the card sitting
+    // somewhere to the right, following the finger — animating it the
+    // rest of the way off-screen right FIRST (continuing that same
+    // motion) before swapping content and re-entering from the left
+    // avoids snapping the visible, still-on-screen card straight to the
+    // opposite edge, which read as a jarring flash rather than a distinct
+    // "card coming back" feel. The content-swap + reposition-to-the-left
+    // only happens once the card is fully off-screen and invisible to the
+    // viewer — same "teleport only while invisible" rule the rest of this
+    // codebase already follows (see the finger-hint keyframes' own
+    // comment for the bug class this avoids).
+    //
+    // The peek layers move too, same principle as the forward branch: the
+    // stack visibly "makes room" (recedes further back) while the old
+    // front exits, then settles back to rest in sync with the returning
+    // card landing — so this reads as the whole pad reacting, not just
+    // the top card moving while a frozen backdrop sits behind it. A true
+    // front<->peek1<->peek2 role handoff (like forward's) isn't possible
+    // here with only 3 fixed-role elements — the incoming front needs a
+    // slot of its own at the same instant the old front would need to
+    // occupy peek-1's — so this is a synced recede-then-settle instead of
+    // a literal promotion, still driven by the same two phases as #sheet.
+    gsap.killTweensOf(sheetPeek1El);
+    gsap.killTweensOf(sheetPeek2El);
+    const peek1Recede = { ...PEEK1_REST, y: PEEK1_REST.y * 1.8, rotation: PEEK1_REST.rotation * 1.6 };
+    const peek2Recede = { ...PEEK2_REST, y: PEEK2_REST.y * 1.5, rotation: PEEK2_REST.rotation * 1.4 };
+    gsap.to(sheetPeek1El, { ...peek1Recede, duration: 0.18, ease: 'power2.in' });
+    gsap.to(sheetPeek2El, { ...peek2Recede, duration: 0.18, ease: 'power2.in' });
+    gsap.to(sheetEl, { x: '140%', rotation: 8, duration: 0.18, ease: 'power2.in', onComplete: () => {
+      fillSheetContent(nextItem, nextPin ? nextPin.outer : null);
+      gsap.set(sheetEl, { x: '-140%', rotation: -8 });
+      gsap.to(sheetEl, { x: '0%', rotation: 0, duration: 0.34, ease: 'power2.out' });
+      gsap.to(sheetPeek1El, { ...PEEK1_REST, duration: 0.34, ease: 'power2.out' });
+      gsap.to(sheetPeek2El, { ...PEEK2_REST, duration: 0.34, ease: 'power2.out' });
+    } });
+  }
+}
+
+// Fills the real next 1-2 stories' full content (same fields as the front
+// card: tag, timestamp, title, subtitle, source) onto the permanent peek
+// layers behind #sheet — a genuine preview of what's coming, matching the
+// original prototype's design exactly rather than a blank placeholder.
+// Falls back to hiding a layer when there's nowhere left to peek (e.g. a
+// path of length 1, no unread neighbors).
+function fillPeekCard(n, item) {
+  document.getElementById(`sheetPeek${n}Tag`).textContent = (CATEGORY_LABEL[item.category] || 'News') + (item.neighborhood ? ' · ' + item.neighborhood.replace(/_/g, ' ') : '');
+  document.getElementById(`sheetPeek${n}Ts`).textContent = freshnessLabel(item);
+  document.getElementById(`sheetPeek${n}Title`).textContent = item.headline;
+  document.getElementById(`sheetPeek${n}Sub`).textContent = item.subtitle;
+  document.getElementById(`sheetPeek${n}Src`).innerHTML = `Source: <span class="who">${escapedSourceLabel(item)}</span>`;
+}
+
+function renderSwipePeekStack() {
+  const n = currentSwipePath.length;
+  if (n > 1) { fillPeekCard(1, currentSwipePath[(currentSwipePos + 1) % n]); sheetPeek1El.style.visibility = 'visible'; }
+  else sheetPeek1El.style.visibility = 'hidden';
+  if (n > 2) { fillPeekCard(2, currentSwipePath[(currentSwipePos + 2) % n]); sheetPeek2El.style.visibility = 'visible'; }
+  else sheetPeek2El.style.visibility = 'hidden';
+}
+
+// Independent of WALKTHROUGH_SEEN_KEY on purpose — this hint is about
+// discovering the swipe gesture specifically, not general app onboarding,
+// and should show exactly once ever regardless of that flag's state.
+const SWIPE_HINT_SEEN_KEY = 'elara_swipe_hint_seen';
+const swipeHintOverlayEl = document.getElementById('swipeHintOverlay');
+const swipeHintContentEl = document.getElementById('swipeHintContent');
+function maybeShowSwipeHint() {
+  if (localStorage.getItem(SWIPE_HINT_SEEN_KEY)) return;
+  // Anchor over the card's own vertical center — a dead-center-of-screen
+  // tooltip reads as disconnected from the (bottom-anchored) card it's
+  // actually describing. sheetRestingRect() is the same analytical resting
+  // position closeSheet uses — purely layout math (resting bottom/height),
+  // not a live read of the in-flight open tween, so this is correct even
+  // read immediately. Set before adding .show so nothing is ever visible
+  // at the wrong (CSS-default, screen-center) position even for a frame.
+  const r = sheetRestingRect();
+  swipeHintContentEl.style.top = `${r.top + r.height / 2}px`;
+  swipeHintOverlayEl.classList.add('show');
+}
+function dismissSwipeHint() {
+  if (!swipeHintOverlayEl.classList.contains('show')) return;
+  swipeHintOverlayEl.classList.remove('show');
+  localStorage.setItem(SWIPE_HINT_SEEN_KEY, '1');
+}
+swipeHintOverlayEl.addEventListener('pointerdown', dismissSwipeHint);
+// Any real interaction with the sheet (drag or tap-to-close) also counts
+// as having seen it — a user who starts swiping before reading the hint
+// still shouldn't be shown it again next time.
+sheetEl.addEventListener('pointerdown', dismissSwipeHint);
+
+function showSwipeToast(text) {
+  let el = document.getElementById('swipeToast');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'swipeToast';
+    el.className = 'swipe-toast';
+    document.body.appendChild(el);
+  }
+  el.textContent = text;
+  el.classList.remove('show');
+  void el.offsetWidth; // restart the fade if a toast is already showing
+  el.classList.add('show');
+  clearTimeout(el._hideTimer);
+  el._hideTimer = setTimeout(() => el.classList.remove('show'), 1600);
+}
 
 // Tapping "Source" leaves the app (new tab) without closing the sheet —
 // stopPropagation on the link itself (in the HTML) already prevents that
@@ -3789,6 +4301,10 @@ backdropEl.addEventListener('click', () => closeSheet());
 let awaitingReturnFromSource = false;
 document.getElementById('sheetSrc').addEventListener('click', () => {
   awaitingReturnFromSource = true;
+  // Clicking through to the actual article is a completion signal — see
+  // fillSheetContent's comment for why the pin's dot no longer appears
+  // the instant it's merely opened.
+  if (selectedPin) selectedPin.paintDot();
 });
 
 // Same ladder value as SHARE_NEWS_POINTS in main.py (search that file for
@@ -4110,10 +4626,16 @@ async function loadCityData(cityId, isInitial) {
     if (!Array.isArray(feedRes)) {
       throw new Error(`city-feed for "${cityId}" returned non-array: ${JSON.stringify(feedRes).slice(0, 200)}`);
     }
-    const allEvents = feedRes.sort(() => Math.random() - 0.5);
+    // DEBUG/LOCAL ONLY — see buildDummySwipeStories's comment above. Swaps
+    // in a fixed fake dataset with real clustered lat/lng instead of the
+    // real feed response, so the swipe feature's nearest-neighbor chaining
+    // can be tested without ever hitting Serper/Claude-backed content.
+    const allEvents = SWIPE_DUMMY_PINS ? buildDummySwipeStories() : feedRes.sort(() => Math.random() - 0.5);
     // Precompute every item's target position up front, before any pin DOM
-    // exists.
+    // exists. Dummy swipe stories already carry their own fixed `_pos`
+    // (real coordinates, deliberately clustered) — skip re-jittering those.
     allEvents.forEach(item => {
+      if (item._pos) return;
       const nb = neighborhoods.find(n => n.id === item.neighborhood);
       item._pos = jitteredLatLng(nb || { citywide: true });
     });
@@ -4360,6 +4882,18 @@ function rescaleVisibleMarkers() {
   }
 }
 map.on('zoom', () => { rescaleVisibleMarkers(); updateArrow(); });
+
+// DEBUG ONLY — see the .debug-zoom-badge CSS comment above. Strip this
+// whole block along with that CSS/markup once the swipe feature's fixed
+// detail zoom level is decided.
+if (_isLocalHost) {
+  const debugZoomBadgeEl = document.getElementById('debugZoomBadge');
+  debugZoomBadgeEl.style.display = 'block';
+  const updateDebugZoom = () => { debugZoomBadgeEl.textContent = `zoom: ${map.getZoom().toFixed(2)}`; };
+  map.on('zoom', updateDebugZoom);
+  map.on('move', updateDebugZoom);
+  updateDebugZoom();
+}
 
 // ---------------- first-launch home-city picker ----------------
 const onboardBackdropEl = document.getElementById('onboardBackdrop');
