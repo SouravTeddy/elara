@@ -5286,7 +5286,13 @@ function buildPatternBubble(lng, lat, title, detail) {
     // than at the very first tick, so it doesn't flicker in too early.
     const reveal = Math.max(0, Math.min(1, (t - 0.5) / 0.4));
     detailEl.style.opacity = reveal;
-    detailEl.style.maxHeight = reveal > 0 ? '30px' : '0px';
+    // 30px (sized for the old, shorter placeholder copy) clipped the
+    // real detail sentences, which run noticeably longer now that
+    // they're actual documented facts instead of a short filler line —
+    // generous enough to safely fit the longest of the four real
+    // strings wrapped at this width, max-height only caps it, doesn't
+    // force shorter ones to take the same space.
+    detailEl.style.maxHeight = reveal > 0 ? '90px' : '0px';
     detailEl.style.marginTop = reveal > 0 ? '4px' : '0px';
   }
   applyScale();
