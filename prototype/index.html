@@ -589,57 +589,17 @@
   }
   @keyframes flame-glow { 0%, 100% { stroke: var(--fire); } 50% { stroke: #ff7a45; } }
 
-  /* EXPERIMENTAL — "known pattern" marker. A different marker type from
-     regular pins entirely, carrying real teaser copy (not a generic "tap
-     to learn more"). Dropped an earlier cloud-shape attempt (SVG path,
-     stretched/layered circles, several iterations) — none of it read as
-     an actual cloud and it wasn't worth the complexity. Plain rounded
-     card instead: content drives its own size (real padding, max-width
-     wraps the title), the whole thing scales with one transform tied to
-     map zoom — same mechanic the real pins already use. */
-  .pattern-bubble { pointer-events: none; }
-  .pattern-bubble-scale {
-    transform-origin: center bottom; /* scales down toward the trail/pin point, not its own center */
-  }
-  .pattern-bubble-copy {
-    background: #fffdf8;
-    border: 2px solid var(--pin-ink);
-    border-radius: 10px;
-    padding: 9px 13px;
-    max-width: 160px;
-    pointer-events: auto;
-    cursor: pointer;
-    box-shadow: 0 6px 14px rgba(40,25,10,0.2);
-    text-align: center;
-  }
-  .pattern-bubble-text {
-    font-family: 'Fredoka', sans-serif;
-    font-weight: 700;
-    font-size: 12.5px;
-    line-height: 1.25;
-    color: var(--ink-title);
-  }
-  /* The title is self-contained — subject + hook in one line ("9th Main
-     Road, dug up again") — and stays visible at every zoom level. A bare
-     stat like "10x in 11 months" means nothing without a subject, so
-     that's the detail line instead: the real supporting fact (not vague
-     filler — "nobody's fixing why" told the reader nothing; the actual
-     documented cause does), revealed once zoomed in. */
-  .pattern-bubble-text .detail {
-    display: block; font-family: 'IBM Plex Mono', monospace; font-size: 9.5px;
-    color: var(--ink-body); font-weight: 500; line-height: 1.3;
-    margin-top: 0; max-height: 0; opacity: 0;
-    /* Collapsed (not just faded) at low zoom, driven by applyScale below —
-       max-height AND opacity together so it actually gives its vertical
-       space back and the title re-centers, not just turns invisible while
-       still taking up room. */
-    overflow: hidden;
-    transition: opacity 0.2s ease, max-height 0.25s ease, margin-top 0.25s ease;
-  }
-  .pattern-bubble-trail { display: flex; flex-direction: column; align-items: center; }
-  .pattern-bubble-dot { background: #fffdf8; border: 2px solid var(--pin-ink); border-radius: 50%; }
-  .pattern-bubble-dot.d1 { width: 11px; height: 11px; margin-top: 2px; }
-  .pattern-bubble-dot.d2 { width: 6px; height: 6px; margin-top: 3px; }
+  /* The always-expanded floating-card marker (several iterations: cloud
+     shapes, plain rounded cards, translucency) was abandoned — stacked
+     permanently-open cards became unreadable the moment an area had
+     more than one or two detected patterns, which is the common case,
+     not an edge case, for places this feature matters. Replaced by
+     treating "known pattern" as just another pin category (see ICON.pattern
+     and the 'pattern' dummy items below) — small icon by default, same
+     tap-to-open-sheet behavior as every other pin, so density is handled
+     by the exact same mechanism that already works for a crowded map
+     (icons/dots, not permanently-open text). No new marker code needed
+     at all. */
 
   /* Loading state: three bouncing dots, no icon underneath — the dots
      vanish and the real pin pops in as one instant swap, not a gradual
@@ -1890,7 +1850,11 @@ const ICON = {
   event: '<rect x="7" y="14" width="34" height="20" rx="6"/><line x1="24" y1="14" x2="24" y2="34" stroke-dasharray="1 4"/>',
   business: '<path d="M18 18 L18 14 Q18 11 21 11 L27 11 Q30 11 30 14 L30 18"/><rect x="9" y="18" width="30" height="20" rx="3"/><line x1="9" y1="27" x2="39" y2="27"/>',
   civic: '<path d="M24 8 L33 34 L15 34 Z"/><line x1="19" y1="21" x2="29" y2="21"/><line x1="17" y1="28" x2="31" y2="28"/><line x1="12" y1="38" x2="36" y2="38"/>',
-  crime: '<circle cx="19" cy="19" r="10"/><line x1="26.5" y1="26.5" x2="37" y2="37"/>'
+  crime: '<circle cx="19" cy="19" r="10"/><line x1="26.5" y1="26.5" x2="37" y2="37"/>',
+  // Two interlocking arrows forming a cycle — "this keeps happening,"
+  // distinct from every other icon here (none of the rest use arrows),
+  // for the known-pattern marker type.
+  pattern: '<polyline points="33 3 41 11 33 19"/><path d="M6 23V19a8 8 0 0 1 8-8h27"/><polyline points="15 45 7 37 15 29"/><path d="M42 25v4a8 8 0 0 1-8 8H7"/>'
 };
 
 function iconSvg(kind, strokeWidth) {
@@ -3565,6 +3529,19 @@ function buildDummySwipeStories() {
     // it — needed to actually test whether the card's translucency
     // works against a real pin, not just bare map tiles.
     { id: 'sw-9', category: 'civic', neighborhood: 'HSR Layout', lng: 77.6395, lat: 12.9105, headline: 'BWSSB schedules desilting work for HSR storm drains', subtitle: 'Sectors 6 and 7 covered first; work starts next week.', source_name: 'Citizen Matters' },
+    // "Known pattern" markers — just a pin category like any other now
+    // (see ICON.pattern), not a bespoke floating-card marker system.
+    // Real researched HSR facts, repeated at tighter nearby coordinates
+    // to keep the deliberately-dense crowding test in place; density is
+    // handled the same way every other pin already handles it (icon,
+    // not permanently-open text), so there's no overlap problem here.
+    { id: 'pt-1', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6360, lat: 12.9121, headline: '9th Main Road, dug up again', subtitle: 'BBMP and BWSSB never coordinated the repair — this is the 10th time in 11 months.', source_name: 'Deccan Herald' },
+    { id: 'pt-2', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6395, lat: 12.9105, headline: 'Sectors 6 & 7 flood, again', subtitle: "Storm drains clog with silt every monsoon; BWSSB hasn't desilted them this year.", source_name: 'Deccan Herald' },
+    { id: 'pt-3', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6330, lat: 12.9145, headline: 'Agara Lake mosquitoes are back', subtitle: "Lake cleaning has lapsed — residents say it's worse than last season.", source_name: '99acres' },
+    { id: 'pt-4', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6375, lat: 12.9090, headline: 'Agara signal is still a mess', subtitle: 'No timing fix since the junction redesign; peak-hour queues now hit 25 minutes.', source_name: '99acres' },
+    { id: 'pt-5', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6345, lat: 12.9133, headline: '9th Main Road, dug up again', subtitle: 'BBMP and BWSSB never coordinated the repair — this is the 10th time in 11 months.', source_name: 'Deccan Herald' },
+    { id: 'pt-6', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6410, lat: 12.9118, headline: 'Sectors 6 & 7 flood, again', subtitle: "Storm drains clog with silt every monsoon; BWSSB hasn't desilted them this year.", source_name: 'Deccan Herald' },
+    { id: 'pt-7', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6355, lat: 12.9098, headline: 'Agara signal is still a mess', subtitle: 'No timing fix since the junction redesign; peak-hour queues now hit 25 minutes.', source_name: '99acres' },
   ];
   return raw.map(r => ({
     id: r.id, category: r.category, neighborhood: r.neighborhood,
@@ -3962,7 +3939,7 @@ let sheetIsFirstRead = false;
 // bookkeeping (mark-read, selected-pin highlight swap) — shared by a fresh
 // tap-driven open AND by swipeStep() moving to a different story without
 // closing the sheet, so the two paths can never drift out of sync.
-const CATEGORY_LABEL = { news: 'News', event: 'Event', business: 'Business', civic: 'Civic', crime: 'Crime', protest: 'News', traffic: 'News' };
+const CATEGORY_LABEL = { news: 'News', event: 'Event', business: 'Business', civic: 'Civic', crime: 'Crime', protest: 'News', traffic: 'News', pattern: 'Known Issue' };
 // Publisher name if we have one, else fall back to the bare domain (strip
 // "www.") — either way the stamp names who it's actually from, not just a
 // generic "Source". Escaped even though source_name/domain is never really
@@ -5249,69 +5226,6 @@ xFollowCtaEl.addEventListener('click', () => {
   });
 });
 
-// EXPERIMENTAL, DEBUG/LOCAL ONLY — prototyping the "known pattern"
-// marker directly against the real map/pin rendering instead of a
-// mocked-up map. Four dummy bubbles, all real researched HSR Layout
-// facts (Deccan Herald / local reporting, not invented), placed close
-// together on purpose to stress-test what a genuinely crowded cluster
-// looks like — not wired to any real pattern-detection backend yet.
-// Detail-line copy follows real headline/notification-copywriting
-// research (see the design discussion): the detail must be a specific,
-// real fact that makes the title's claim credible, never vague
-// editorializing like the earlier "nobody's fixing why" — that read as
-// filler, not information.
-const _patternBubbles = [];
-function buildPatternBubble(lng, lat, title, detail) {
-  const el = document.createElement('div');
-  el.className = 'pattern-bubble';
-  el.innerHTML = `
-    <div class="pattern-bubble-scale">
-      <div class="pattern-bubble-copy">
-        <div class="pattern-bubble-text">${title}<span class="detail">${detail}</span></div>
-      </div>
-    </div>
-    <div class="pattern-bubble-trail">
-      <div class="pattern-bubble-dot d1"></div>
-      <div class="pattern-bubble-dot d2"></div>
-    </div>
-  `;
-  const scaleEl = el.querySelector('.pattern-bubble-scale');
-  const copyEl = el.querySelector('.pattern-bubble-copy');
-  const detailEl = el.querySelector('.detail');
-  // Same zoom range as the real pins, but a shallower floor (0.6 vs the
-  // pins' dot-collapse down to a few px) — a bubble's entire value is
-  // the teaser text inside it, so it can shrink to signal "zoom in for
-  // more" without ever becoming unreadable the way an icon safely can.
-  function applyScale() {
-    const t = Math.max(0, Math.min(1, (map.getZoom() - MIN_Z) / (MAX_Z - MIN_Z)));
-    const scale = 0.6 + t * (1 - 0.6);
-    scaleEl.style.transform = `scale(${scale})`;
-    // Translucent when zoomed out, opaque once zoomed in — at low zoom
-    // this card is more likely sitting on top of real news pins behind
-    // it (small, dense map), so it shouldn't fully hide them; by the
-    // time someone's zoomed in this close, they're clearly focused on
-    // this spot and the card can read solidly.
-    copyEl.style.opacity = 0.32 + t * 0.68;
-    // At max zoom-out, just the self-contained title shows — the
-    // supporting detail is the reward for zooming in, not shown by
-    // default. Starts revealing partway through the zoom range rather
-    // than at the very first tick, so it doesn't flicker in too early.
-    const reveal = Math.max(0, Math.min(1, (t - 0.5) / 0.4));
-    detailEl.style.opacity = reveal;
-    // 30px (sized for the old, shorter placeholder copy) clipped the
-    // real detail sentences, which run noticeably longer now that
-    // they're actual documented facts instead of a short filler line —
-    // generous enough to safely fit the longest of the four real
-    // strings wrapped at this width, max-height only caps it, doesn't
-    // force shorter ones to take the same space.
-    detailEl.style.maxHeight = reveal > 0 ? '90px' : '0px';
-    detailEl.style.marginTop = reveal > 0 ? '4px' : '0px';
-  }
-  applyScale();
-  new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([lng, lat]).addTo(map);
-  _patternBubbles.push({ applyScale });
-}
-
 map.on('load', () => {
   initReveal();
   loadCityData(BOOT_CITY_ID, true).then(() => {
@@ -5319,18 +5233,6 @@ map.on('load', () => {
     else {
       setTimeout(maybeStartWalkthrough, 500);
       setTimeout(maybeShowXFollowBanner, 900);
-    }
-    if (_isLocalHost) {
-      buildPatternBubble(77.6360, 12.9121, '9th Main Road, dug up again', 'BBMP and BWSSB never coordinated the repair &mdash; this is the 10th time in 11 months');
-      buildPatternBubble(77.6395, 12.9105, 'Sectors 6 &amp; 7 flood, again', "Storm drains clog with silt every monsoon; BWSSB hasn't desilted them this year");
-      buildPatternBubble(77.6330, 12.9145, 'Agara Lake mosquitoes are back', "Lake cleaning has lapsed &mdash; residents say it's worse than last season");
-      buildPatternBubble(77.6375, 12.9090, 'Agara signal is still a mess', 'No timing fix since the junction redesign; peak-hour queues now hit 25 minutes');
-      // Crowding stress-test only — same four real facts repeated at
-      // tighter nearby coordinates, not new unverified claims.
-      buildPatternBubble(77.6345, 12.9133, '9th Main Road, dug up again', 'BBMP and BWSSB never coordinated the repair &mdash; this is the 10th time in 11 months');
-      buildPatternBubble(77.6410, 12.9118, 'Sectors 6 &amp; 7 flood, again', "Storm drains clog with silt every monsoon; BWSSB hasn't desilted them this year");
-      buildPatternBubble(77.6355, 12.9098, 'Agara signal is still a mess', 'No timing fix since the junction redesign; peak-hour queues now hit 25 minutes');
-      map.on('zoom', () => _patternBubbles.forEach(p => p.applyScale()));
     }
   });
 });
