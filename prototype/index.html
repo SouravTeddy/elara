@@ -631,6 +631,12 @@
     display: block; font-family: 'IBM Plex Mono', monospace; font-size: 8px;
     letter-spacing: 0.06em; text-transform: uppercase; color: var(--fire);
     font-weight: 600; margin-bottom: 2px;
+    /* Collapsed (not just faded) at low zoom, driven by applyScale below —
+       max-height AND opacity together so it actually gives its vertical
+       space back and the title re-centers, not just turns invisible while
+       still taking up room. */
+    overflow: hidden;
+    transition: opacity 0.15s ease, max-height 0.15s ease, margin-bottom 0.15s ease;
   }
   .pattern-bubble-trail { display: flex; flex-direction: column; align-items: center; }
   .pattern-bubble-dot { background: #fffdf8; border: 2px solid var(--pin-ink); border-radius: 50%; }
@@ -5273,10 +5279,19 @@ function buildPatternBubble(lng, lat, tag, copy) {
     </div>
   `;
   const scaleEl = el.querySelector('.pattern-bubble-scale');
+  const tagEl = el.querySelector('.tag');
   function applyScale() {
     const t = Math.max(0, Math.min(1, (map.getZoom() - MIN_Z) / (MAX_Z - MIN_Z)));
     const scale = 0.5 + t * (1 - 0.5);
     scaleEl.style.transform = `scale(${scale})`;
+    // At max zoom-out, just the title shows — the tag/stat detail is the
+    // thing revealed as a reward for zooming in, not shown by default.
+    // Starts revealing partway through the zoom range rather than at the
+    // very first tick, so it doesn't flicker in too early.
+    const reveal = Math.max(0, Math.min(1, (t - 0.45) / 0.35));
+    tagEl.style.opacity = reveal;
+    tagEl.style.maxHeight = reveal > 0 ? '16px' : '0px';
+    tagEl.style.marginBottom = reveal > 0 ? '2px' : '0px';
   }
   applyScale();
   new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([lng, lat]).addTo(map);
