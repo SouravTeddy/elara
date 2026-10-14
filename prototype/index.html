@@ -5271,6 +5271,7 @@ function buildPatternBubble(lng, lat, title, detail) {
     </div>
   `;
   const scaleEl = el.querySelector('.pattern-bubble-scale');
+  const copyEl = el.querySelector('.pattern-bubble-copy');
   const detailEl = el.querySelector('.detail');
   // Same zoom range as the real pins, but a shallower floor (0.6 vs the
   // pins' dot-collapse down to a few px) — a bubble's entire value is
@@ -5280,6 +5281,12 @@ function buildPatternBubble(lng, lat, title, detail) {
     const t = Math.max(0, Math.min(1, (map.getZoom() - MIN_Z) / (MAX_Z - MIN_Z)));
     const scale = 0.6 + t * (1 - 0.6);
     scaleEl.style.transform = `scale(${scale})`;
+    // Translucent when zoomed out, opaque once zoomed in — at low zoom
+    // this card is more likely sitting on top of real news pins behind
+    // it (small, dense map), so it shouldn't fully hide them; by the
+    // time someone's zoomed in this close, they're clearly focused on
+    // this spot and the card can read solidly.
+    copyEl.style.opacity = 0.6 + t * 0.4;
     // At max zoom-out, just the self-contained title shows — the
     // supporting detail is the reward for zooming in, not shown by
     // default. Starts revealing partway through the zoom range rather
