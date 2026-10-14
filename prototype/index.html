@@ -597,13 +597,20 @@
      real cloud silhouette needs, so this draws one continuous stroked
      path instead, same convention the app's other pin icons already use. */
   .pattern-bubble { pointer-events: none; }
+  /* Zoom-scale lives on this wrapper, the float animation lives on
+     .pattern-bubble-copy inside it — CSS animations continuously drive
+     their animated property every frame and silently override any
+     inline style.transform JS sets on the SAME element, so scale and
+     float can't share one element without one clobbering the other. */
+  .pattern-bubble-scale {
+    transform-origin: center bottom; /* scales down toward the trail/pin point, not its own center */
+  }
   .pattern-bubble-copy {
     position: relative;
     width: 142px; height: 90px;
     pointer-events: auto;
     cursor: pointer;
     animation: bubbleFloat 3.4s ease-in-out infinite;
-    transform-origin: center bottom; /* scales down toward the trail/pin point, not its own center */
   }
   .pattern-bubble-copy .cloud-shape {
     position: absolute; inset: 0; width: 100%; height: 100%;
@@ -5254,20 +5261,22 @@ function buildPatternBubble(lng, lat, tag, copy) {
   const el = document.createElement('div');
   el.className = 'pattern-bubble';
   el.innerHTML = `
-    <div class="pattern-bubble-copy">
-      <svg class="cloud-shape" viewBox="0 0 222 110" preserveAspectRatio="none"><path d="${_CLOUD_PATH}"/></svg>
-      <div class="pattern-bubble-text"><span class="tag">${tag}</span>${copy}</div>
+    <div class="pattern-bubble-scale">
+      <div class="pattern-bubble-copy">
+        <svg class="cloud-shape" viewBox="0 0 222 110" preserveAspectRatio="none"><path d="${_CLOUD_PATH}"/></svg>
+        <div class="pattern-bubble-text"><span class="tag">${tag}</span>${copy}</div>
+      </div>
     </div>
     <div class="pattern-bubble-trail">
       <div class="pattern-bubble-dot d1"></div>
       <div class="pattern-bubble-dot d2"></div>
     </div>
   `;
-  const copyEl = el.querySelector('.pattern-bubble-copy');
+  const scaleEl = el.querySelector('.pattern-bubble-scale');
   function applyScale() {
     const t = Math.max(0, Math.min(1, (map.getZoom() - MIN_Z) / (MAX_Z - MIN_Z)));
     const scale = 0.5 + t * (1 - 0.5);
-    copyEl.style.transform = `scale(${scale})`;
+    scaleEl.style.transform = `scale(${scale})`;
   }
   applyScale();
   new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([lng, lat]).addTo(map);
