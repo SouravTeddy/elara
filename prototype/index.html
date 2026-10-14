@@ -627,16 +627,21 @@
     color: var(--ink-title);
     text-align: center;
   }
-  .pattern-bubble-text .tag {
+  /* The title is self-contained — subject + hook in one line ("9th Main
+     Road, dug up again") — and stays visible at every zoom level. A bare
+     stat like "10x in 11 months" means nothing without a subject, so
+     that's the detail line instead: supporting context, not the thing
+     shown alone at max zoom-out. */
+  .pattern-bubble-text .detail {
     display: block; font-family: 'IBM Plex Mono', monospace; font-size: 8px;
-    letter-spacing: 0.06em; text-transform: uppercase; color: var(--fire);
-    font-weight: 600; margin-bottom: 2px;
+    letter-spacing: 0.03em; color: var(--ink-body);
+    font-weight: 500; margin-top: 3px;
     /* Collapsed (not just faded) at low zoom, driven by applyScale below —
        max-height AND opacity together so it actually gives its vertical
        space back and the title re-centers, not just turns invisible while
        still taking up room. */
     overflow: hidden;
-    transition: opacity 0.15s ease, max-height 0.15s ease, margin-bottom 0.15s ease;
+    transition: opacity 0.15s ease, max-height 0.15s ease, margin-top 0.15s ease;
   }
   .pattern-bubble-trail { display: flex; flex-direction: column; align-items: center; }
   .pattern-bubble-dot { background: #fffdf8; border: 2px solid var(--pin-ink); border-radius: 50%; }
@@ -5263,14 +5268,14 @@ const _CLOUD_PATH = 'M 30 100 C 10 100 0 85 5 70 C -2 50 15 35 35 38 C 38 15 65 
 // teaser text inside it, so it can shrink to signal "zoom in for more"
 // without ever becoming unreadable the way an icon safely can.
 const _patternBubbles = [];
-function buildPatternBubble(lng, lat, tag, copy) {
+function buildPatternBubble(lng, lat, title, detail) {
   const el = document.createElement('div');
   el.className = 'pattern-bubble';
   el.innerHTML = `
     <div class="pattern-bubble-scale">
       <div class="pattern-bubble-copy">
         <svg class="cloud-shape" viewBox="0 0 222 110" preserveAspectRatio="none"><path d="${_CLOUD_PATH}"/></svg>
-        <div class="pattern-bubble-text"><span class="tag">${tag}</span>${copy}</div>
+        <div class="pattern-bubble-text">${title}<span class="detail">${detail}</span></div>
       </div>
     </div>
     <div class="pattern-bubble-trail">
@@ -5279,19 +5284,20 @@ function buildPatternBubble(lng, lat, tag, copy) {
     </div>
   `;
   const scaleEl = el.querySelector('.pattern-bubble-scale');
-  const tagEl = el.querySelector('.tag');
+  const detailEl = el.querySelector('.detail');
   function applyScale() {
     const t = Math.max(0, Math.min(1, (map.getZoom() - MIN_Z) / (MAX_Z - MIN_Z)));
     const scale = 0.5 + t * (1 - 0.5);
     scaleEl.style.transform = `scale(${scale})`;
-    // At max zoom-out, just the title shows — the tag/stat detail is the
-    // thing revealed as a reward for zooming in, not shown by default.
+    // At max zoom-out, just the self-contained title shows — the
+    // supporting detail/stat is the reward for zooming in, not shown by
+    // default (a bare stat with no subject means nothing on its own).
     // Starts revealing partway through the zoom range rather than at the
     // very first tick, so it doesn't flicker in too early.
     const reveal = Math.max(0, Math.min(1, (t - 0.45) / 0.35));
-    tagEl.style.opacity = reveal;
-    tagEl.style.maxHeight = reveal > 0 ? '16px' : '0px';
-    tagEl.style.marginBottom = reveal > 0 ? '2px' : '0px';
+    detailEl.style.opacity = reveal;
+    detailEl.style.maxHeight = reveal > 0 ? '16px' : '0px';
+    detailEl.style.marginTop = reveal > 0 ? '3px' : '0px';
   }
   applyScale();
   new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([lng, lat]).addTo(map);
@@ -5307,10 +5313,10 @@ map.on('load', () => {
       setTimeout(maybeShowXFollowBanner, 900);
     }
     if (_isLocalHost) {
-      buildPatternBubble(77.6360, 12.9121, '10x in 11 months', 'Same road, dug up again');
-      buildPatternBubble(77.6395, 12.9105, 'every monsoon', 'Sectors 6 &amp; 7 flood, again');
-      buildPatternBubble(77.6330, 12.9145, 'getting worse', 'Agara Lake: the mosquitoes are back');
-      buildPatternBubble(77.6375, 12.9090, '5 min &rarr; 25 min', 'Agara signal, every single morning');
+      buildPatternBubble(77.6360, 12.9121, '9th Main Road, dug up again', "10 times in 11 months &mdash; nobody's fixing why");
+      buildPatternBubble(77.6395, 12.9105, 'Sectors 6 &amp; 7 flood, again', 'Same drains overflow every monsoon');
+      buildPatternBubble(77.6330, 12.9145, 'Agara Lake mosquitoes are back', "Residents say it's getting worse every year");
+      buildPatternBubble(77.6375, 12.9090, 'Agara signal is still a mess', '5-minute drive becomes 25, every morning');
       map.on('zoom', () => _patternBubbles.forEach(p => p.applyScale()));
     }
   });
