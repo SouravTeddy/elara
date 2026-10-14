@@ -3560,6 +3560,11 @@ function buildDummySwipeStories() {
     { id: 'sw-6', category: 'traffic', neighborhood: 'Whitefield', lng: 77.7500, lat: 12.9700, headline: 'ORR flyover ramp near Whitefield reopens after repair', subtitle: 'Closed since Monday; morning backups expected to ease today.', source_name: 'Deccan Herald' },
     { id: 'sw-7', category: 'news', neighborhood: 'Whitefield', lng: 77.7520, lat: 12.9690, headline: 'New tech park gate on Whitefield Main Road opens to traffic', subtitle: 'Meant to ease the ITPL junction crush during peak hours.', source_name: 'Bangalore Mirror' },
     { id: 'sw-8', category: 'protest', neighborhood: 'Indiranagar', lng: 77.6390, lat: 12.9770, headline: 'Residents’ group protests tree felling on CMH Road', subtitle: 'BBMP says felling is tied to the ongoing footpath widening.', source_name: 'The Hindu' },
+    // Placed at the EXACT same coordinates as one of the pattern bubbles
+    // below (see map.on('load')) so there's a real pin directly behind
+    // it — needed to actually test whether the card's translucency
+    // works against a real pin, not just bare map tiles.
+    { id: 'sw-9', category: 'civic', neighborhood: 'HSR Layout', lng: 77.6395, lat: 12.9105, headline: 'BWSSB schedules desilting work for HSR storm drains', subtitle: 'Sectors 6 and 7 covered first; work starts next week.', source_name: 'Citizen Matters' },
   ];
   return raw.map(r => ({
     id: r.id, category: r.category, neighborhood: r.neighborhood,
@@ -5286,7 +5291,7 @@ function buildPatternBubble(lng, lat, title, detail) {
     // it (small, dense map), so it shouldn't fully hide them; by the
     // time someone's zoomed in this close, they're clearly focused on
     // this spot and the card can read solidly.
-    copyEl.style.opacity = 0.6 + t * 0.4;
+    copyEl.style.opacity = 0.32 + t * 0.68;
     // At max zoom-out, just the self-contained title shows — the
     // supporting detail is the reward for zooming in, not shown by
     // default. Starts revealing partway through the zoom range rather
@@ -5320,6 +5325,11 @@ map.on('load', () => {
       buildPatternBubble(77.6395, 12.9105, 'Sectors 6 &amp; 7 flood, again', "Storm drains clog with silt every monsoon; BWSSB hasn't desilted them this year");
       buildPatternBubble(77.6330, 12.9145, 'Agara Lake mosquitoes are back', "Lake cleaning has lapsed &mdash; residents say it's worse than last season");
       buildPatternBubble(77.6375, 12.9090, 'Agara signal is still a mess', 'No timing fix since the junction redesign; peak-hour queues now hit 25 minutes');
+      // Crowding stress-test only — same four real facts repeated at
+      // tighter nearby coordinates, not new unverified claims.
+      buildPatternBubble(77.6345, 12.9133, '9th Main Road, dug up again', 'BBMP and BWSSB never coordinated the repair &mdash; this is the 10th time in 11 months');
+      buildPatternBubble(77.6410, 12.9118, 'Sectors 6 &amp; 7 flood, again', "Storm drains clog with silt every monsoon; BWSSB hasn't desilted them this year");
+      buildPatternBubble(77.6355, 12.9098, 'Agara signal is still a mess', 'No timing fix since the junction redesign; peak-hour queues now hit 25 minutes');
       map.on('zoom', () => _patternBubbles.forEach(p => p.applyScale()));
     }
   });
