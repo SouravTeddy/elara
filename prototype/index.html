@@ -605,25 +605,40 @@
   .pattern-bubble-scale {
     transform-origin: center bottom; /* scales down toward the trail/pin point, not its own center */
   }
+  /* Content drives size here, not the other way around — .pattern-bubble-text
+     is normal flow with real padding, sized by however much text it
+     actually has (up to max-width, which triggers wrapping). The cloud
+     is an absolutely-positioned backdrop with NEGATIVE insets so it
+     extends beyond the text box and stretches (preserveAspectRatio=none)
+     to match whatever size the content produced — it was the other way
+     around before (a fixed-size box with percentage-inset text), which
+     meant any real headline longer than the one test string got clipped
+     instead of the bubble growing to fit it. */
   .pattern-bubble-copy {
     position: relative;
-    width: 142px; height: 90px;
+    display: inline-flex;
+    width: fit-content;
+    min-width: 96px;
+    max-width: 160px;
     pointer-events: auto;
     cursor: pointer;
     animation: bubbleFloat 3.4s ease-in-out infinite;
   }
   .pattern-bubble-copy .cloud-shape {
-    position: absolute; inset: 0; width: 100%; height: 100%;
+    position: absolute; inset: -16px -15px -20px -15px;
+    width: calc(100% + 30px); height: calc(100% + 36px);
+    z-index: 0;
     filter: drop-shadow(0 6px 14px rgba(40,25,10,0.22));
   }
   .pattern-bubble-copy .cloud-shape path { fill: #fffdf8; stroke: var(--pin-ink); stroke-width: 5; }
   .pattern-bubble-text {
-    position: absolute; inset: 20% 19% 26%;
+    position: relative; z-index: 1;
+    padding: 15px 18px 19px;
     display: flex; flex-direction: column; align-items: center; justify-content: center;
     font-family: 'Fredoka', sans-serif;
     font-weight: 600;
     font-size: 11.5px;
-    line-height: 1.18;
+    line-height: 1.22;
     color: var(--ink-title);
     text-align: center;
   }
