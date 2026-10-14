@@ -589,6 +589,56 @@
   }
   @keyframes flame-glow { 0%, 100% { stroke: var(--fire); } 50% { stroke: #ff7a45; } }
 
+  /* EXPERIMENTAL — "known pattern" thought-bubble marker. A different
+     marker type from regular pins entirely: it carries real teaser copy
+     (not a generic "tap to learn more"), so the organic blob shape and
+     trailing circles are what reads as "thought," not a rounded-rect
+     callout. The asymmetric border-radius is a standard CSS blob trick —
+     no SVG/image asset needed, and it still scales naturally with
+     whatever copy length a real pattern produces. */
+  .pattern-bubble { pointer-events: none; }
+  .pattern-bubble-copy {
+    background: #fffdf8;
+    border: 2px solid var(--pin-ink);
+    border-radius: 42% 58% 53% 47% / 48% 41% 59% 52%;
+    padding: 14px 18px 16px;
+    max-width: 190px;
+    font-family: 'Fredoka', sans-serif;
+    font-weight: 600;
+    font-size: 13px;
+    line-height: 1.3;
+    color: var(--ink-title);
+    text-align: center;
+    box-shadow: 0 8px 20px rgba(40,25,10,0.22);
+    position: relative;
+    pointer-events: auto;
+    cursor: pointer;
+    animation: bubbleFloat 3.4s ease-in-out infinite;
+  }
+  .pattern-bubble-copy .tag {
+    display: block; font-family: 'IBM Plex Mono', monospace; font-size: 9px;
+    letter-spacing: 0.08em; text-transform: uppercase; color: var(--fire);
+    font-weight: 500; margin-bottom: 4px;
+  }
+  .pattern-bubble-trail { display: flex; flex-direction: column; align-items: center; }
+  .pattern-bubble-dot { background: #fffdf8; border: 2px solid var(--pin-ink); border-radius: 50%; }
+  .pattern-bubble-dot.d1 { width: 13px; height: 13px; margin-top: 4px; }
+  .pattern-bubble-dot.d2 { width: 7px; height: 7px; margin-top: 4px; }
+  @keyframes bubbleFloat {
+    0%, 100% { transform: translateY(0); }
+    50% { transform: translateY(-5px); }
+  }
+  .pattern-bubble-pulse {
+    position: absolute; inset: -14px; border-radius: 50%;
+    border: 2px solid var(--fire); opacity: 0;
+    animation: bubblePulseRing 2.6s ease-out infinite;
+  }
+  @keyframes bubblePulseRing {
+    0% { opacity: 0.55; transform: scale(0.9); }
+    70% { opacity: 0; transform: scale(1.15); }
+    100% { opacity: 0; transform: scale(1.15); }
+  }
+
   /* Loading state: three bouncing dots, no icon underneath — the dots
      vanish and the real pin pops in as one instant swap, not a gradual
      crossfade/handoff between the two states. */
@@ -5192,6 +5242,28 @@ xFollowCtaEl.addEventListener('click', () => {
   });
 });
 
+// EXPERIMENTAL, DEBUG/LOCAL ONLY — prototyping the "known pattern"
+// thought-bubble marker directly against the real map/pin rendering
+// instead of a mocked-up map, so it can be judged in real context. One
+// dummy bubble, real researched copy (HSR Layout's 9th Main Road really
+// has been dug up ~10 times in 11 months per Deccan Herald/local
+// reporting), not wired to any real pattern-detection backend yet.
+function buildPatternBubble(lng, lat, tag, copy) {
+  const el = document.createElement('div');
+  el.className = 'pattern-bubble';
+  el.innerHTML = `
+    <div class="pattern-bubble-copy">
+      <div class="pattern-bubble-pulse"></div>
+      <span class="tag">${tag}</span>${copy}
+    </div>
+    <div class="pattern-bubble-trail">
+      <div class="pattern-bubble-dot d1"></div>
+      <div class="pattern-bubble-dot d2"></div>
+    </div>
+  `;
+  new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([lng, lat]).addTo(map);
+}
+
 map.on('load', () => {
   initReveal();
   loadCityData(BOOT_CITY_ID, true).then(() => {
@@ -5199,6 +5271,9 @@ map.on('load', () => {
     else {
       setTimeout(maybeStartWalkthrough, 500);
       setTimeout(maybeShowXFollowBanner, 900);
+    }
+    if (_isLocalHost) {
+      buildPatternBubble(77.6360, 12.9121, '10 times in 11 months', "9th Main Road keeps getting dug up — and nobody's fixing why");
     }
   });
 });
