@@ -590,53 +590,47 @@
   @keyframes flame-glow { 0%, 100% { stroke: var(--fire); } 50% { stroke: #ff7a45; } }
 
   /* EXPERIMENTAL — "known pattern" thought-bubble marker. A different
-     marker type from regular pins entirely: it carries real teaser copy
-     (not a generic "tap to learn more"), so the organic blob shape and
-     trailing circles are what reads as "thought," not a rounded-rect
-     callout. The asymmetric border-radius is a standard CSS blob trick —
-     no SVG/image asset needed, and it still scales naturally with
-     whatever copy length a real pattern produces. */
+     marker type from regular pins entirely, carrying real teaser copy
+     (not a generic "tap to learn more"). An actual SVG cloud outline, not
+     a CSS border-radius blob trick — border-radius can only bulge each
+     corner uniformly, it can't produce the concave dips between lobes a
+     real cloud silhouette needs, so this draws one continuous stroked
+     path instead, same convention the app's other pin icons already use. */
   .pattern-bubble { pointer-events: none; }
   .pattern-bubble-copy {
-    background: #fffdf8;
-    border: 2px solid var(--pin-ink);
-    border-radius: 42% 58% 53% 47% / 48% 41% 59% 52%;
-    padding: 14px 18px 16px;
-    max-width: 190px;
-    font-family: 'Fredoka', sans-serif;
-    font-weight: 600;
-    font-size: 13px;
-    line-height: 1.3;
-    color: var(--ink-title);
-    text-align: center;
-    box-shadow: 0 8px 20px rgba(40,25,10,0.22);
     position: relative;
+    width: 142px; height: 90px;
     pointer-events: auto;
     cursor: pointer;
     animation: bubbleFloat 3.4s ease-in-out infinite;
   }
-  .pattern-bubble-copy .tag {
-    display: block; font-family: 'IBM Plex Mono', monospace; font-size: 9px;
-    letter-spacing: 0.08em; text-transform: uppercase; color: var(--fire);
-    font-weight: 500; margin-bottom: 4px;
+  .pattern-bubble-copy .cloud-shape {
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    filter: drop-shadow(0 6px 14px rgba(40,25,10,0.22));
+  }
+  .pattern-bubble-copy .cloud-shape path { fill: #fffdf8; stroke: var(--pin-ink); stroke-width: 5; }
+  .pattern-bubble-text {
+    position: absolute; inset: 20% 19% 26%;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-family: 'Fredoka', sans-serif;
+    font-weight: 600;
+    font-size: 11.5px;
+    line-height: 1.18;
+    color: var(--ink-title);
+    text-align: center;
+  }
+  .pattern-bubble-text .tag {
+    display: block; font-family: 'IBM Plex Mono', monospace; font-size: 8px;
+    letter-spacing: 0.06em; text-transform: uppercase; color: var(--fire);
+    font-weight: 600; margin-bottom: 2px;
   }
   .pattern-bubble-trail { display: flex; flex-direction: column; align-items: center; }
   .pattern-bubble-dot { background: #fffdf8; border: 2px solid var(--pin-ink); border-radius: 50%; }
-  .pattern-bubble-dot.d1 { width: 13px; height: 13px; margin-top: 4px; }
-  .pattern-bubble-dot.d2 { width: 7px; height: 7px; margin-top: 4px; }
+  .pattern-bubble-dot.d1 { width: 11px; height: 11px; margin-top: 2px; }
+  .pattern-bubble-dot.d2 { width: 6px; height: 6px; margin-top: 3px; }
   @keyframes bubbleFloat {
     0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-5px); }
-  }
-  .pattern-bubble-pulse {
-    position: absolute; inset: -14px; border-radius: 50%;
-    border: 2px solid var(--fire); opacity: 0;
-    animation: bubblePulseRing 2.6s ease-out infinite;
-  }
-  @keyframes bubblePulseRing {
-    0% { opacity: 0.55; transform: scale(0.9); }
-    70% { opacity: 0; transform: scale(1.15); }
-    100% { opacity: 0; transform: scale(1.15); }
+    50% { transform: translateY(-4px); }
   }
 
   /* Loading state: three bouncing dots, no icon underneath — the dots
@@ -5244,17 +5238,19 @@ xFollowCtaEl.addEventListener('click', () => {
 
 // EXPERIMENTAL, DEBUG/LOCAL ONLY — prototyping the "known pattern"
 // thought-bubble marker directly against the real map/pin rendering
-// instead of a mocked-up map, so it can be judged in real context. One
-// dummy bubble, real researched copy (HSR Layout's 9th Main Road really
-// has been dug up ~10 times in 11 months per Deccan Herald/local
-// reporting), not wired to any real pattern-detection backend yet.
+// instead of a mocked-up map. Four dummy bubbles, all real researched
+// HSR Layout facts (Deccan Herald / local reporting, not invented),
+// placed close together on purpose to stress-test what a genuinely
+// crowded cluster looks like — not wired to any real pattern-detection
+// backend yet.
+const _CLOUD_PATH = 'M 30 100 C 10 100 0 85 5 70 C -2 50 15 35 35 38 C 38 15 65 2 90 10 C 100 -5 130 -5 142 10 C 165 0 195 12 198 35 C 215 38 222 58 212 72 C 222 85 215 105 195 105 L 45 105 C 36 105 30 103 30 100 Z';
 function buildPatternBubble(lng, lat, tag, copy) {
   const el = document.createElement('div');
   el.className = 'pattern-bubble';
   el.innerHTML = `
     <div class="pattern-bubble-copy">
-      <div class="pattern-bubble-pulse"></div>
-      <span class="tag">${tag}</span>${copy}
+      <svg class="cloud-shape" viewBox="0 0 222 110" preserveAspectRatio="none"><path d="${_CLOUD_PATH}"/></svg>
+      <div class="pattern-bubble-text"><span class="tag">${tag}</span>${copy}</div>
     </div>
     <div class="pattern-bubble-trail">
       <div class="pattern-bubble-dot d1"></div>
@@ -5273,7 +5269,10 @@ map.on('load', () => {
       setTimeout(maybeShowXFollowBanner, 900);
     }
     if (_isLocalHost) {
-      buildPatternBubble(77.6360, 12.9121, '10 times in 11 months', "9th Main Road keeps getting dug up — and nobody's fixing why");
+      buildPatternBubble(77.6360, 12.9121, '10x in 11 months', 'Same road, dug up again');
+      buildPatternBubble(77.6395, 12.9105, 'every monsoon', 'Sectors 6 &amp; 7 flood, again');
+      buildPatternBubble(77.6330, 12.9145, 'getting worse', 'Agara Lake: the mosquitoes are back');
+      buildPatternBubble(77.6375, 12.9090, '5 min &rarr; 25 min', 'Agara signal, every single morning');
     }
   });
 });
