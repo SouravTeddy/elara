@@ -603,6 +603,7 @@
     pointer-events: auto;
     cursor: pointer;
     animation: bubbleFloat 3.4s ease-in-out infinite;
+    transform-origin: center bottom; /* scales down toward the trail/pin point, not its own center */
   }
   .pattern-bubble-copy .cloud-shape {
     position: absolute; inset: 0; width: 100%; height: 100%;
@@ -5244,6 +5245,11 @@ xFollowCtaEl.addEventListener('click', () => {
 // crowded cluster looks like — not wired to any real pattern-detection
 // backend yet.
 const _CLOUD_PATH = 'M 30 100 C 10 100 0 85 5 70 C -2 50 15 35 35 38 C 38 15 65 2 90 10 C 100 -5 130 -5 142 10 C 165 0 195 12 198 35 C 215 38 222 58 212 72 C 222 85 215 105 195 105 L 45 105 C 36 105 30 103 30 100 Z';
+// Same zoom range as the real pins, but a shallower floor (0.5 vs the
+// pins' dot-collapse down to a few px) — a bubble's entire value is the
+// teaser text inside it, so it can shrink to signal "zoom in for more"
+// without ever becoming unreadable the way an icon safely can.
+const _patternBubbles = [];
 function buildPatternBubble(lng, lat, tag, copy) {
   const el = document.createElement('div');
   el.className = 'pattern-bubble';
@@ -5257,7 +5263,15 @@ function buildPatternBubble(lng, lat, tag, copy) {
       <div class="pattern-bubble-dot d2"></div>
     </div>
   `;
+  const copyEl = el.querySelector('.pattern-bubble-copy');
+  function applyScale() {
+    const t = Math.max(0, Math.min(1, (map.getZoom() - MIN_Z) / (MAX_Z - MIN_Z)));
+    const scale = 0.5 + t * (1 - 0.5);
+    copyEl.style.transform = `scale(${scale})`;
+  }
+  applyScale();
   new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([lng, lat]).addTo(map);
+  _patternBubbles.push({ applyScale });
 }
 
 map.on('load', () => {
@@ -5273,6 +5287,7 @@ map.on('load', () => {
       buildPatternBubble(77.6395, 12.9105, 'every monsoon', 'Sectors 6 &amp; 7 flood, again');
       buildPatternBubble(77.6330, 12.9145, 'getting worse', 'Agara Lake: the mosquitoes are back');
       buildPatternBubble(77.6375, 12.9090, '5 min &rarr; 25 min', 'Agara signal, every single morning');
+      map.on('zoom', () => _patternBubbles.forEach(p => p.applyScale()));
     }
   });
 });
