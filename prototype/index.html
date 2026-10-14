@@ -589,83 +589,57 @@
   }
   @keyframes flame-glow { 0%, 100% { stroke: var(--fire); } 50% { stroke: #ff7a45; } }
 
-  /* EXPERIMENTAL — "known pattern" thought-bubble marker. A different
-     marker type from regular pins entirely, carrying real teaser copy
-     (not a generic "tap to learn more"). An actual SVG cloud outline, not
-     a CSS border-radius blob trick — border-radius can only bulge each
-     corner uniformly, it can't produce the concave dips between lobes a
-     real cloud silhouette needs, so this draws one continuous stroked
-     path instead, same convention the app's other pin icons already use. */
+  /* EXPERIMENTAL — "known pattern" marker. A different marker type from
+     regular pins entirely, carrying real teaser copy (not a generic "tap
+     to learn more"). Dropped an earlier cloud-shape attempt (SVG path,
+     stretched/layered circles, several iterations) — none of it read as
+     an actual cloud and it wasn't worth the complexity. Plain rounded
+     card instead: content drives its own size (real padding, max-width
+     wraps the title), the whole thing scales with one transform tied to
+     map zoom — same mechanic the real pins already use. */
   .pattern-bubble { pointer-events: none; }
-  /* Zoom-scale lives on this wrapper, the float animation lives on
-     .pattern-bubble-copy inside it — CSS animations continuously drive
-     their animated property every frame and silently override any
-     inline style.transform JS sets on the SAME element, so scale and
-     float can't share one element without one clobbering the other. */
   .pattern-bubble-scale {
     transform-origin: center bottom; /* scales down toward the trail/pin point, not its own center */
   }
-  /* Content drives size here, not the other way around — .pattern-bubble-text
-     is normal flow with real padding, sized by however much text it
-     actually has (up to max-width, which triggers wrapping). The cloud
-     is an absolutely-positioned backdrop with NEGATIVE insets so it
-     extends beyond the text box and stretches (preserveAspectRatio=none)
-     to match whatever size the content produced — it was the other way
-     around before (a fixed-size box with percentage-inset text), which
-     meant any real headline longer than the one test string got clipped
-     instead of the bubble growing to fit it. */
   .pattern-bubble-copy {
-    position: relative;
-    display: inline-flex;
-    width: fit-content;
-    min-width: 96px;
+    background: #fffdf8;
+    border: 2px solid var(--pin-ink);
+    border-radius: 10px;
+    padding: 9px 13px;
     max-width: 160px;
     pointer-events: auto;
     cursor: pointer;
-    animation: bubbleFloat 3.4s ease-in-out infinite;
-  }
-  .pattern-bubble-copy .cloud-shape {
-    position: absolute; inset: -16px -15px -20px -15px;
-    width: calc(100% + 30px); height: calc(100% + 36px);
-    z-index: 0;
-    filter: drop-shadow(0 6px 14px rgba(40,25,10,0.22));
-  }
-  .pattern-bubble-copy .cloud-shape path { fill: #fffdf8; stroke: var(--pin-ink); stroke-width: 5; }
-  .pattern-bubble-text {
-    position: relative; z-index: 1;
-    padding: 15px 18px 19px;
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
-    font-family: 'Fredoka', sans-serif;
-    font-weight: 600;
-    font-size: 11.5px;
-    line-height: 1.22;
-    color: var(--ink-title);
+    box-shadow: 0 6px 14px rgba(40,25,10,0.2);
     text-align: center;
+  }
+  .pattern-bubble-text {
+    font-family: 'Fredoka', sans-serif;
+    font-weight: 700;
+    font-size: 12.5px;
+    line-height: 1.25;
+    color: var(--ink-title);
   }
   /* The title is self-contained — subject + hook in one line ("9th Main
      Road, dug up again") — and stays visible at every zoom level. A bare
      stat like "10x in 11 months" means nothing without a subject, so
-     that's the detail line instead: supporting context, not the thing
-     shown alone at max zoom-out. */
+     that's the detail line instead: the real supporting fact (not vague
+     filler — "nobody's fixing why" told the reader nothing; the actual
+     documented cause does), revealed once zoomed in. */
   .pattern-bubble-text .detail {
-    display: block; font-family: 'IBM Plex Mono', monospace; font-size: 8px;
-    letter-spacing: 0.03em; color: var(--ink-body);
-    font-weight: 500; margin-top: 3px;
+    display: block; font-family: 'IBM Plex Mono', monospace; font-size: 9.5px;
+    color: var(--ink-body); font-weight: 500; line-height: 1.3;
+    margin-top: 0; max-height: 0; opacity: 0;
     /* Collapsed (not just faded) at low zoom, driven by applyScale below —
        max-height AND opacity together so it actually gives its vertical
        space back and the title re-centers, not just turns invisible while
        still taking up room. */
     overflow: hidden;
-    transition: opacity 0.15s ease, max-height 0.15s ease, margin-top 0.15s ease;
+    transition: opacity 0.2s ease, max-height 0.25s ease, margin-top 0.25s ease;
   }
   .pattern-bubble-trail { display: flex; flex-direction: column; align-items: center; }
   .pattern-bubble-dot { background: #fffdf8; border: 2px solid var(--pin-ink); border-radius: 50%; }
   .pattern-bubble-dot.d1 { width: 11px; height: 11px; margin-top: 2px; }
   .pattern-bubble-dot.d2 { width: 6px; height: 6px; margin-top: 3px; }
-  @keyframes bubbleFloat {
-    0%, 100% { transform: translateY(0); }
-    50% { transform: translateY(-4px); }
-  }
 
   /* Loading state: three bouncing dots, no icon underneath — the dots
      vanish and the real pin pops in as one instant swap, not a gradual
@@ -5271,17 +5245,16 @@ xFollowCtaEl.addEventListener('click', () => {
 });
 
 // EXPERIMENTAL, DEBUG/LOCAL ONLY — prototyping the "known pattern"
-// thought-bubble marker directly against the real map/pin rendering
-// instead of a mocked-up map. Four dummy bubbles, all real researched
-// HSR Layout facts (Deccan Herald / local reporting, not invented),
-// placed close together on purpose to stress-test what a genuinely
-// crowded cluster looks like — not wired to any real pattern-detection
-// backend yet.
-const _CLOUD_PATH = 'M 30 100 C 10 100 0 85 5 70 C -2 50 15 35 35 38 C 38 15 65 2 90 10 C 100 -5 130 -5 142 10 C 165 0 195 12 198 35 C 215 38 222 58 212 72 C 222 85 215 105 195 105 L 45 105 C 36 105 30 103 30 100 Z';
-// Same zoom range as the real pins, but a shallower floor (0.5 vs the
-// pins' dot-collapse down to a few px) — a bubble's entire value is the
-// teaser text inside it, so it can shrink to signal "zoom in for more"
-// without ever becoming unreadable the way an icon safely can.
+// marker directly against the real map/pin rendering instead of a
+// mocked-up map. Four dummy bubbles, all real researched HSR Layout
+// facts (Deccan Herald / local reporting, not invented), placed close
+// together on purpose to stress-test what a genuinely crowded cluster
+// looks like — not wired to any real pattern-detection backend yet.
+// Detail-line copy follows real headline/notification-copywriting
+// research (see the design discussion): the detail must be a specific,
+// real fact that makes the title's claim credible, never vague
+// editorializing like the earlier "nobody's fixing why" — that read as
+// filler, not information.
 const _patternBubbles = [];
 function buildPatternBubble(lng, lat, title, detail) {
   const el = document.createElement('div');
@@ -5289,7 +5262,6 @@ function buildPatternBubble(lng, lat, title, detail) {
   el.innerHTML = `
     <div class="pattern-bubble-scale">
       <div class="pattern-bubble-copy">
-        <svg class="cloud-shape" viewBox="0 0 222 110" preserveAspectRatio="none"><path d="${_CLOUD_PATH}"/></svg>
         <div class="pattern-bubble-text">${title}<span class="detail">${detail}</span></div>
       </div>
     </div>
@@ -5300,19 +5272,22 @@ function buildPatternBubble(lng, lat, title, detail) {
   `;
   const scaleEl = el.querySelector('.pattern-bubble-scale');
   const detailEl = el.querySelector('.detail');
+  // Same zoom range as the real pins, but a shallower floor (0.6 vs the
+  // pins' dot-collapse down to a few px) — a bubble's entire value is
+  // the teaser text inside it, so it can shrink to signal "zoom in for
+  // more" without ever becoming unreadable the way an icon safely can.
   function applyScale() {
     const t = Math.max(0, Math.min(1, (map.getZoom() - MIN_Z) / (MAX_Z - MIN_Z)));
-    const scale = 0.5 + t * (1 - 0.5);
+    const scale = 0.6 + t * (1 - 0.6);
     scaleEl.style.transform = `scale(${scale})`;
     // At max zoom-out, just the self-contained title shows — the
-    // supporting detail/stat is the reward for zooming in, not shown by
-    // default (a bare stat with no subject means nothing on its own).
-    // Starts revealing partway through the zoom range rather than at the
-    // very first tick, so it doesn't flicker in too early.
-    const reveal = Math.max(0, Math.min(1, (t - 0.45) / 0.35));
+    // supporting detail is the reward for zooming in, not shown by
+    // default. Starts revealing partway through the zoom range rather
+    // than at the very first tick, so it doesn't flicker in too early.
+    const reveal = Math.max(0, Math.min(1, (t - 0.5) / 0.4));
     detailEl.style.opacity = reveal;
-    detailEl.style.maxHeight = reveal > 0 ? '16px' : '0px';
-    detailEl.style.marginTop = reveal > 0 ? '3px' : '0px';
+    detailEl.style.maxHeight = reveal > 0 ? '30px' : '0px';
+    detailEl.style.marginTop = reveal > 0 ? '4px' : '0px';
   }
   applyScale();
   new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([lng, lat]).addTo(map);
@@ -5328,10 +5303,10 @@ map.on('load', () => {
       setTimeout(maybeShowXFollowBanner, 900);
     }
     if (_isLocalHost) {
-      buildPatternBubble(77.6360, 12.9121, '9th Main Road, dug up again', "10 times in 11 months &mdash; nobody's fixing why");
-      buildPatternBubble(77.6395, 12.9105, 'Sectors 6 &amp; 7 flood, again', 'Same drains overflow every monsoon');
-      buildPatternBubble(77.6330, 12.9145, 'Agara Lake mosquitoes are back', "Residents say it's getting worse every year");
-      buildPatternBubble(77.6375, 12.9090, 'Agara signal is still a mess', '5-minute drive becomes 25, every morning');
+      buildPatternBubble(77.6360, 12.9121, '9th Main Road, dug up again', 'BBMP and BWSSB never coordinated the repair &mdash; this is the 10th time in 11 months');
+      buildPatternBubble(77.6395, 12.9105, 'Sectors 6 &amp; 7 flood, again', "Storm drains clog with silt every monsoon; BWSSB hasn't desilted them this year");
+      buildPatternBubble(77.6330, 12.9145, 'Agara Lake mosquitoes are back', "Lake cleaning has lapsed &mdash; residents say it's worse than last season");
+      buildPatternBubble(77.6375, 12.9090, 'Agara signal is still a mess', 'No timing fix since the junction redesign; peak-hour queues now hit 25 minutes');
       map.on('zoom', () => _patternBubbles.forEach(p => p.applyScale()));
     }
   });
