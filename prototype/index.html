@@ -4978,14 +4978,24 @@ function resolveMarkerCollisions() {
   const n = visible.length;
   if (n === 0) return;
   const screenPos = visible.map(p => map.project(p.marker.getLngLat()));
-  const radius = sizeForZoom(map.getZoom(), MIN_Z, MAX_Z) / 2;
-  const minDist = radius * 1.3; // must meaningfully overlap (well inside the 2*radius touching point), not just be near
+  const baseRadius = sizeForZoom(map.getZoom(), MIN_Z, MAX_Z) / 2;
+  // A pin's TRUE visual footprint isn't just its icon — a fresh/unread
+  // pin's fire-mark badge (.fire-mark, 22x22px, offset from the icon's
+  // own corner) sticks out well beyond the icon's own edge. Measuring
+  // collision against icon size alone undercounts exactly those pins,
+  // which is why one could still visibly touch a neighbor even though
+  // the icon-only distance check said they were far enough apart.
+  const FIRE_MARK_EXTRA = 14; // half of .fire-mark's 22px box, roughly its reach past the icon edge
+  const radii = visible.map(p => baseRadius + (p.outer.querySelector('.fire-mark') ? FIRE_MARK_EXTRA : 0));
 
   const nudge = visible.map(() => ({ x: 0, y: 0 }));
   const ITERATIONS = 4; // a few relaxation passes so chains of 3+ overlaps settle without needing cluster grouping
   for (let iter = 0; iter < ITERATIONS; iter++) {
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
+        // Must meaningfully overlap (well inside where the two pins'
+        // own edges would touch), not just be near.
+        const minDist = (radii[i] + radii[j]) * 0.65;
         const ax = screenPos[i].x + nudge[i].x, ay = screenPos[i].y + nudge[i].y;
         const bx = screenPos[j].x + nudge[j].x, by = screenPos[j].y + nudge[j].y;
         const dx = ax - bx, dy = ay - by;
