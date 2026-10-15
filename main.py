@@ -15,7 +15,7 @@ from postgrest.exceptions import APIError
 from pydantic import BaseModel
 
 from city.gazetteer import load_neighborhoods
-from crawler.retention import prune_stale_events
+from crawler.retention import is_stale_row, prune_stale_events
 from crawler.scheduler import register_crawl_jobs
 from crawler.user_status import sync_user_status
 from db.supabase_client import get_supabase_client
@@ -263,7 +263,12 @@ def city_feed(city: str = Query(...), offset: int = Query(0, ge=0)) -> list[dict
         .range(offset, offset + _CITY_FEED_PAGE_SIZE - 1)
         .execute()
     )
-    return response.data
+    # Second, independent safeguard on top of prune_stale_events — a row
+    # reaching users can't depend on that nightly delete job succeeding
+    # (it's been silently failing in prod: 39% of rows are past the 2-day
+    # cutoff right now despite the job showing as scheduled). This filters
+    # at read time regardless of what's actually still sitting in the table.
+    return [row for row in response.data if not is_stale_row(row)]
 
 
 def _fetch_story(story_id: str) -> dict | None:
