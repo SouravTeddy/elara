@@ -545,7 +545,7 @@
      generic rule above, since CSS filter doesn't compose across
      separate rules. */
   .pin-el.cat-pattern .icon-svg {
-    filter: drop-shadow(0 1px 3px rgba(90,60,30,0.45)) drop-shadow(0 0 1px rgba(245,235,224,0.9)) drop-shadow(0 0 3px rgba(220,38,38,0.85));
+    filter: drop-shadow(0 1px 3px rgba(90,60,30,0.45)) drop-shadow(0 0 1px rgba(245,235,224,0.9)) drop-shadow(0 0 1.6px rgba(220,38,38,0.85));
   }
   .pin-el.aged .icon-svg { stroke: var(--aged) !important; }
   .pin-el.loading .icon-svg { opacity: 0.32; pointer-events: none; }
@@ -1865,7 +1865,12 @@ const ICON = {
   // calendar icon at actual pin size. Paired with a red glow (see
   // .pin-el.cat-pattern .icon-svg) instead of a gradient stroke, which
   // tested as too subtle to read at this size.
-  pattern: '<path d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/>'
+  // Scaled 0.8x around its own center (translate(4.8,5.1) scale(0.8)) —
+  // the un-scaled path's tail reached further down than other icons'
+  // bounding boxes use within this same 48x48 viewBox, so it visually
+  // read as bigger than the rest at the same icon scale even though the
+  // SVG container itself was identical.
+  pattern: '<g transform="translate(4.8,5.1) scale(0.8)"><path d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/></g>'
 };
 
 function iconSvg(kind, strokeWidth) {
