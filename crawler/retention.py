@@ -9,6 +9,32 @@ logger = logging.getLogger(__name__)
 _MAX_AGE_DAYS = 2
 
 
+def is_stale_row(row: dict, max_age_days: int = _MAX_AGE_DAYS, now: datetime | None = None) -> bool:
+    """True if this city_events row is too old to show a user.
+
+    A row crawled recently can still describe a real-world event that
+    already happened well in the past (e.g. a festival-traffic piece
+    re-surfaced a year after the festival) — fetched_at alone can't catch
+    that, so event_time is checked first when present. A future event_time
+    is always kept regardless of how stale fetched_at is (an upcoming
+    event shouldn't disappear just because it was crawled a while ago);
+    only once event_time has actually passed does its own age (not
+    fetched_at's) decide staleness. Falls back to fetched_at only when
+    event_time is missing.
+    """
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=max_age_days)
+    event_time = row.get("event_time")
+    if event_time:
+        et = datetime.fromisoformat(event_time) if isinstance(event_time, str) else event_time
+        if et > now:
+            return False
+        return et < cutoff
+    fetched_at = row["fetched_at"]
+    fa = datetime.fromisoformat(fetched_at) if isinstance(fetched_at, str) else fetched_at
+    return fa < cutoff
+
+
 def prune_stale_events(supabase_client=None, max_age_days: int = _MAX_AGE_DAYS) -> int:
     """Delete city_events rows older than max_age_days (by fetched_at).
 
