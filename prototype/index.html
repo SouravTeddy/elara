@@ -4761,6 +4761,7 @@ function initReveal() {
     // full O(all markers) cost here is cheap; it's what guarantees nothing
     // is left stale-sized from having been off-screen mid-zoom.
     markers.forEach(pin => pin.applyScale());
+    resolveMarkerCollisions();
     const bounds = map.getBounds();
     const visibleCount = markers.filter(p => bounds.contains(p.marker.getLngLat())).length;
     // Landing somewhere with nothing currently visible dismisses a
@@ -4926,6 +4927,62 @@ document.querySelectorAll('.city-row').forEach(row => {
 // view while off-screen is still correctly sized the instant it's
 // reachable rather than left stale until the next zoom.
 const APPLY_SCALE_VIEWPORT_PAD = 150;
+// EXPERIMENTAL — pin collision avoidance (nudge apart, not cluster).
+// Two pins whose real lat/lng happen to render close together at the
+// current zoom can visually overlap into an unreadable tangle (see the
+// screenshot this was built from — a traffic pin and another pin's
+// fire-mark fused together). Clustering (collapsing nearby pins into
+// one marker with a count) is the standard map-UX fix, but it reduces
+// visible pin count by design — directly against "the map has to look
+// dense." This nudges colliding pins apart by a few px via
+// Marker.setOffset() instead: the real lng/lat is never touched (so
+// density/authored positions stay exactly as-is), only the rendered
+// screen position shifts, just enough to stay legible. Re-runs on
+// zoom/moveend since screen positions — and therefore which pins
+// currently collide — change with both.
+function resolveMarkerCollisions() {
+  const bounds = map.getBounds();
+  const visible = markers.filter(p => bounds.contains(p.marker.getLngLat()));
+  const n = visible.length;
+  if (n === 0) return;
+  const screenPos = visible.map(p => map.project(p.marker.getLngLat()));
+  const radius = sizeForZoom(map.getZoom(), MIN_Z, MAX_Z) / 2;
+  const minDist = radius * 1.7; // a little more than edge-touching, so icons don't even kiss
+
+  // Group mutually-close pins via union-find — a "cluster" here just
+  // means "these need to be nudged apart from each other," not a
+  // clustering UI concept.
+  const parent = visible.map((_, i) => i);
+  function find(i) { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; }
+  function union(i, j) { const pi = find(i), pj = find(j); if (pi !== pj) parent[pi] = pj; }
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      const dx = screenPos[i].x - screenPos[j].x, dy = screenPos[i].y - screenPos[j].y;
+      if (Math.hypot(dx, dy) < minDist) union(i, j);
+    }
+  }
+  const clusters = new Map();
+  for (let i = 0; i < n; i++) {
+    const root = find(i);
+    if (!clusters.has(root)) clusters.set(root, []);
+    clusters.get(root).push(i);
+  }
+
+  for (const members of clusters.values()) {
+    if (members.length === 1) {
+      visible[members[0]].marker.setOffset([0, 0]);
+      continue;
+    }
+    // Evenly spaced around their shared center — radius big enough to
+    // clear the collision threshold regardless of how many are in it.
+    const fanRadius = Math.max(minDist * 0.65, radius * 1.1);
+    members.forEach((idx, k) => {
+      const angle = (2 * Math.PI * k) / members.length - Math.PI / 2;
+      visible[idx].marker.setOffset([Math.cos(angle) * fanRadius, Math.sin(angle) * fanRadius]);
+    });
+  }
+}
+
 function rescaleVisibleMarkers() {
   const el = map.getContainer();
   const w = el.clientWidth, h = el.clientHeight;
@@ -4936,7 +4993,7 @@ function rescaleVisibleMarkers() {
     pin.applyScale();
   }
 }
-map.on('zoom', () => { rescaleVisibleMarkers(); updateArrow(); });
+map.on('zoom', () => { rescaleVisibleMarkers(); resolveMarkerCollisions(); updateArrow(); });
 
 // DEBUG ONLY — see the .debug-zoom-badge CSS comment above. Strip this
 // whole block along with that CSS/markup once the swipe feature's fixed
@@ -5255,6 +5312,13 @@ map.on('load', () => {
       setTimeout(maybeStartWalkthrough, 500);
       setTimeout(maybeShowXFollowBanner, 900);
     }
+    // One-off delayed pass so collisions are already resolved even if
+    // the user never pans/zooms — revealAllBatched() cascades pins in
+    // over time, same heuristic-timing pattern as the walkthrough/banner
+    // calls above rather than a real "cascade finished" signal, which
+    // doesn't exist yet. zoom/moveend (see initReveal/rescaleVisibleMarkers)
+    // keep it correct afterward regardless.
+    setTimeout(resolveMarkerCollisions, 1200);
   });
 });
 
