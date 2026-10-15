@@ -523,6 +523,12 @@
      transform — so the actual tappable area tracks the icon's real
      on-screen size instead of the oversized invisible anchor box. */
   .pin-el { width: 64px; height: 64px; cursor: pointer; pointer-events: none; }
+  /* Collision-avoidance nudge (see resolveMarkerCollisions) — its own
+     element/transform so it can animate independently of outer
+     (maplibre's position transform, updated continuously during
+     pan/drag — must stay instant) and inner (owns the zoom-scale
+     transform already). */
+  .pin-nudge { width: 100%; height: 100%; transition: transform 0.28s ease; }
   .pin-inner {
     width: 100%; height: 100%; position: relative;
     display: flex; align-items: center; justify-content: center;
@@ -3643,9 +3649,19 @@ function buildPin(item, revealedNow) {
   // without touching every other category's styling.
   outer.classList.add('cat-' + kind);
 
+  // Collision-avoidance nudge lives on its own wrapper, separate from
+  // both outer (maplibre's own position transform, updated continuously
+  // during pan/drag — animating THAT would make pins visibly lag behind
+  // the map) and inner (owns the zoom-scale transform already). Giving
+  // the nudge its own element is what lets it animate smoothly via a
+  // plain CSS transition without fighting either of the other two.
+  const nudge = document.createElement('div');
+  nudge.className = 'pin-nudge';
+  outer.appendChild(nudge);
+
   const inner = document.createElement('div');
   inner.className = 'pin-inner';
-  outer.appendChild(inner);
+  nudge.appendChild(inner);
 
   const { fresh, aged } = classify(item);
   if (aged) outer.classList.add('aged');
@@ -3705,7 +3721,11 @@ function buildPin(item, revealedNow) {
   }
   const marker = new maplibregl.Marker({ element: outer, anchor: 'center' }).setLngLat(item._pos).addTo(map);
 
-  const pin = { marker, outer, inner, item, revealed: revealedNow, applyScale, paintActive, paintDot };
+  function setNudge(dx, dy) {
+    nudge.style.transform = (dx || dy) ? `translate(${dx}px, ${dy}px)` : '';
+  }
+
+  const pin = { marker, outer, inner, item, revealed: revealedNow, applyScale, paintActive, paintDot, setNudge };
   applyTopicFilter(pin);
   return pin;
 }
@@ -4934,12 +4954,24 @@ const APPLY_SCALE_VIEWPORT_PAD = 150;
 // fire-mark fused together). Clustering (collapsing nearby pins into
 // one marker with a count) is the standard map-UX fix, but it reduces
 // visible pin count by design — directly against "the map has to look
-// dense." This nudges colliding pins apart by a few px via
-// Marker.setOffset() instead: the real lng/lat is never touched (so
-// density/authored positions stay exactly as-is), only the rendered
-// screen position shifts, just enough to stay legible. Re-runs on
-// zoom/moveend since screen positions — and therefore which pins
-// currently collide — change with both.
+// dense." This nudges colliding pins apart instead: the real lng/lat is
+// never touched (so density/authored positions stay exactly as-is),
+// only the rendered screen position shifts, just enough to stay
+// legible. Re-runs on zoom/moveend since screen positions — and
+// therefore which pins currently collide — change with both.
+//
+// Pairwise local repulsion, NOT union-find clustering (an earlier
+// version used union-find, which chains transitively: if A overlaps B
+// and B overlaps C, all three got rearranged around one shared center —
+// moving A and C even when they were never actually close to each
+// other). Each pin here only ever moves in response to pins it is
+// itself, directly, significantly overlapping — a pin with no real
+// collision gets a zero nudge and stays exactly where it was.
+//
+// minDist is deliberately tighter than "edge-touching" (radius*2 for
+// two same-size icons) — a looser threshold was triggering nudges on
+// pins that weren't even visually touching yet, let alone the "majorly
+// overlap" bar this is meant to react to.
 function resolveMarkerCollisions() {
   const bounds = map.getBounds();
   const visible = markers.filter(p => bounds.contains(p.marker.getLngLat()));
@@ -4947,40 +4979,26 @@ function resolveMarkerCollisions() {
   if (n === 0) return;
   const screenPos = visible.map(p => map.project(p.marker.getLngLat()));
   const radius = sizeForZoom(map.getZoom(), MIN_Z, MAX_Z) / 2;
-  const minDist = radius * 1.7; // a little more than edge-touching, so icons don't even kiss
+  const minDist = radius * 1.3; // must meaningfully overlap (well inside the 2*radius touching point), not just be near
 
-  // Group mutually-close pins via union-find — a "cluster" here just
-  // means "these need to be nudged apart from each other," not a
-  // clustering UI concept.
-  const parent = visible.map((_, i) => i);
-  function find(i) { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; }
-  function union(i, j) { const pi = find(i), pj = find(j); if (pi !== pj) parent[pi] = pj; }
-  for (let i = 0; i < n; i++) {
-    for (let j = i + 1; j < n; j++) {
-      const dx = screenPos[i].x - screenPos[j].x, dy = screenPos[i].y - screenPos[j].y;
-      if (Math.hypot(dx, dy) < minDist) union(i, j);
+  const nudge = visible.map(() => ({ x: 0, y: 0 }));
+  const ITERATIONS = 4; // a few relaxation passes so chains of 3+ overlaps settle without needing cluster grouping
+  for (let iter = 0; iter < ITERATIONS; iter++) {
+    for (let i = 0; i < n; i++) {
+      for (let j = i + 1; j < n; j++) {
+        const ax = screenPos[i].x + nudge[i].x, ay = screenPos[i].y + nudge[i].y;
+        const bx = screenPos[j].x + nudge[j].x, by = screenPos[j].y + nudge[j].y;
+        const dx = ax - bx, dy = ay - by;
+        const dist = Math.hypot(dx, dy) || 0.01;
+        if (dist >= minDist) continue;
+        const overlap = minDist - dist;
+        const ux = dx / dist, uy = dy / dist;
+        nudge[i].x += ux * overlap / 2; nudge[i].y += uy * overlap / 2;
+        nudge[j].x -= ux * overlap / 2; nudge[j].y -= uy * overlap / 2;
+      }
     }
   }
-  const clusters = new Map();
-  for (let i = 0; i < n; i++) {
-    const root = find(i);
-    if (!clusters.has(root)) clusters.set(root, []);
-    clusters.get(root).push(i);
-  }
-
-  for (const members of clusters.values()) {
-    if (members.length === 1) {
-      visible[members[0]].marker.setOffset([0, 0]);
-      continue;
-    }
-    // Evenly spaced around their shared center — radius big enough to
-    // clear the collision threshold regardless of how many are in it.
-    const fanRadius = Math.max(minDist * 0.65, radius * 1.1);
-    members.forEach((idx, k) => {
-      const angle = (2 * Math.PI * k) / members.length - Math.PI / 2;
-      visible[idx].marker.setOffset([Math.cos(angle) * fanRadius, Math.sin(angle) * fanRadius]);
-    });
-  }
+  visible.forEach((pin, i) => pin.setNudge(Math.round(nudge[i].x), Math.round(nudge[i].y)));
 }
 
 function rescaleVisibleMarkers() {
