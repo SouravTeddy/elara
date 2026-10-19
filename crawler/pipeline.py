@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
-from crawler.search import search_news, search_web
+from crawler.search import search_news, search_web, parse_result_date
 from crawler.fetch import fetch_article_text
 from crawler.extract_news import extract_news_item
 from crawler.extract_events import extract_events_list
@@ -38,9 +38,32 @@ _GENERIC_LISTING_DOMAINS = {"district.in", "www.district.in"}
 # that fix instead of chasing one aggregator domain at a time.
 _MAX_EVENTS_PER_LISTING_PAGE = 2
 
+# A generic query like "{city} business" or "{city} civic issues" ranks by
+# relevance on Google News, not recency — verified directly that this
+# regularly surfaces articles weeks to months old for exactly these query
+# shapes. fetched_at can't catch this (it's stamped at crawl time, always
+# "now"), and extraction's event_time is only ever populated for a
+# future-dated event (see extract_news.py's prompt), so an ordinary
+# already-happened story has nothing else to catch it. This is checked
+# against Serper's own per-result "date" display string, before paying for
+# a fetch+extract — matches crawler/retention.py's 2-day prune cutoff, so
+# nothing is ingested that would immediately qualify for pruning anyway.
+_MAX_RESULT_AGE_DAYS = 2
+
 
 def _is_generic_listing(url: str) -> bool:
     return urlparse(url).netloc.lower() in _GENERIC_LISTING_DOMAINS
+
+
+def _is_result_too_old(result_date: str | None, now: datetime) -> bool:
+    """True only when the result's date string both parses AND is older
+    than the cutoff. An unparseable or missing date can't prove staleness,
+    so it's let through rather than guessed at — same fallback philosophy
+    as is_stale_row in crawler/retention.py."""
+    parsed = parse_result_date(result_date, now=now)
+    if parsed is None:
+        return False
+    return parsed < now - timedelta(days=_MAX_RESULT_AGE_DAYS)
 
 
 @dataclass
@@ -196,6 +219,9 @@ def run_crawl_cycle(
                 if canonical_url(result.link) in seen_urls:
                     continue
                 seen_urls.add(canonical_url(result.link))
+
+                if _is_result_too_old(result.date, now=datetime.now(timezone.utc)):
+                    continue
 
                 text = fetch_article_text(result.link)
                 if not text:
