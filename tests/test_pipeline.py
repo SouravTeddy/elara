@@ -1,5 +1,6 @@
+from datetime import datetime, timezone
 from unittest.mock import patch, MagicMock
-from crawler.pipeline import run_crawl_cycle, CrawlSummary, _validate_event_time
+from crawler.pipeline import run_crawl_cycle, CrawlSummary, _validate_event_time, _is_result_too_old
 from crawler.search import SearchResult
 from crawler.extract_news import ExtractedNewsItem
 from crawler.extract_events import ExtractedEvent
@@ -430,3 +431,83 @@ def test_run_crawl_cycle_keeps_similar_headline_different_neighborhood(
 
     assert summary.written == 1
     mock_supabase.table.return_value.upsert.assert_called_once()
+
+
+_NOW = datetime(2026, 10, 19, 12, 0, 0, tzinfo=timezone.utc)
+
+
+def test_is_result_too_old_true_for_old_date():
+    assert _is_result_too_old("3 weeks ago", now=_NOW) is True
+
+
+def test_is_result_too_old_false_for_fresh_date():
+    assert _is_result_too_old("2 hours ago", now=_NOW) is False
+
+
+def test_is_result_too_old_false_for_missing_date():
+    # Can't prove staleness without a date — must not block on absence.
+    assert _is_result_too_old(None, now=_NOW) is False
+
+
+def test_is_result_too_old_false_for_unparseable_date():
+    assert _is_result_too_old("sometime recently", now=_NOW) is False
+
+
+def test_is_result_too_old_boundary_just_inside_cutoff():
+    # _MAX_RESULT_AGE_DAYS is 2 — 1 day 23 hours ago is still within it.
+    assert _is_result_too_old("47 hours ago", now=_NOW) is False
+
+
+def test_is_result_too_old_boundary_just_past_cutoff():
+    assert _is_result_too_old("49 hours ago", now=_NOW) is True
+
+
+@patch("crawler.pipeline.find_neighborhood")
+@patch("crawler.pipeline.neighborhood_names")
+@patch("crawler.pipeline.extract_events_list")
+@patch("crawler.pipeline.extract_news_item")
+@patch("crawler.pipeline.fetch_article_text")
+@patch("crawler.pipeline.search_web")
+@patch("crawler.pipeline.search_news")
+def test_run_crawl_cycle_skips_old_news_result_without_fetching(
+    mock_search_news,
+    mock_search_web,
+    mock_fetch,
+    mock_extract_news,
+    mock_extract_events,
+    mock_neighborhood_names,
+    mock_find_neighborhood,
+):
+    """The actual bug this fix exists for: a generic query ranks an old
+    article highly on Google News. It must never reach fetch/extract —
+    confirmed here by asserting fetch_article_text is never called at all
+    for an old-dated result, even though a fresh-dated result in the same
+    batch proceeds normally."""
+    mock_neighborhood_names.return_value = []
+    mock_search_news.return_value = [
+        SearchResult(title="Old civic story", link="https://example.com/old", snippet="...", date="3 weeks ago"),
+        SearchResult(title="Fresh civic story", link="https://example.com/fresh", snippet="...", date="2 hours ago"),
+    ]
+    mock_search_web.return_value = []
+    mock_fetch.return_value = "fetched article text"
+    mock_extract_news.return_value = ExtractedNewsItem(
+        category="civic", neighborhood=None, headline="Fresh civic story",
+        subtitle="Something happened recently.", confidence="high",
+        source_language="English", event_time=None, topics=[],
+    )
+
+    mock_supabase = MagicMock()
+
+    summary = run_crawl_cycle(
+        city_id="bangalore",
+        city_name="Bangalore",
+        supabase_client=mock_supabase,
+        anthropic_client=MagicMock(),
+        serper_api_key="fake-key",
+    )
+
+    # Only the fresh result should ever reach fetch_article_text.
+    fetched_links = [call.args[0] for call in mock_fetch.call_args_list]
+    assert fetched_links == ["https://example.com/fresh"]
+    assert summary.fetched == 1
+    assert summary.written == 1
