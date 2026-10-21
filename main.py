@@ -304,6 +304,48 @@ def share_preview_image(story_id: str) -> Response:
     return Response(content=png_bytes, media_type="image/png")
 
 
+def _fetch_pattern(pattern_id: str) -> dict | None:
+    """Same shape _fetch_story returns (headline/subtitle/category/
+    neighborhood/source_url), adapted from city_patterns' own column names
+    so render_share_page/render_share_image can stay generic instead of
+    growing a city_patterns-specific branch."""
+    supabase = get_supabase_client()
+    if supabase is None:
+        return None
+    try:
+        response = supabase.table("city_patterns").select("*").eq("id", pattern_id).limit(1).execute()
+        if not response.data:
+            return None
+        row = response.data[0]
+        return {
+            "headline": row.get("headline") or row.get("place_label"),
+            "subtitle": row.get("frame") or "",
+            "category": row.get("category_hint") or "civic",
+            "neighborhood": row.get("place_label") or "",
+            "source_url": None,  # a pattern has many sources, not one canonical link — falls back to APP_URL
+        }
+    except Exception:
+        logger.warning("_fetch_pattern: lookup failed for pattern_id=%s", pattern_id, exc_info=True)
+        return None
+
+
+@app.get("/s/pattern/{pattern_id}", response_class=HTMLResponse)
+def share_pattern_preview(pattern_id: str, request: Request) -> str:
+    """Same public no-app-required preview as share_preview, for a pattern
+    pin's "Known Issue" story instead of a single city_events article."""
+    image_url = f"{str(request.base_url).rstrip('/')}/s/pattern/{pattern_id}/image.png"
+    return render_share_page(_fetch_pattern(pattern_id), image_url)
+
+
+@app.get("/s/pattern/{pattern_id}/image.png")
+def share_pattern_preview_image(pattern_id: str) -> Response:
+    item = _fetch_pattern(pattern_id)
+    if item is None:
+        item = {"headline": "This story isn't around anymore", "subtitle": "", "category": "civic", "neighborhood": None}
+    png_bytes = render_share_image(item)
+    return Response(content=png_bytes, media_type="image/png")
+
+
 @app.get("/city/{city_id}/neighborhoods")
 def city_neighborhoods(city_id: str) -> list[dict]:
     try:
@@ -338,11 +380,17 @@ _KNOWN_EVENT_TYPES = {
     "points_panel_open", "unlock_cta_click", "menu_open",
     "copy_app_link_click", "privacy_click", "terms_click", "onboarding_city_selected",
     "delete_data_click", "x_follow_banner_dismiss",
+    "pattern_upvote", "share_pattern",
+    # Pattern-pin equivalents of story_open/source_click above — same pure
+    # analytics coverage a regular news sheet already gets, just scoped to
+    # a pattern_id instead of a story_id.
+    "pattern_open", "pattern_source_click",
 }
 
 SHARE_NEWS_POINTS = 10
 REFERRAL_POINTS = 50
 X_FOLLOW_CLAIM_POINTS = 2000
+PATTERN_UPVOTE_POINTS = 5
 
 
 def _unlock_cost(unlocked_count: int) -> int:
@@ -561,6 +609,85 @@ def track_event(event: TrackEvent) -> dict:
                 return {"status": "rejected", "reason": "already_claimed", "points": points, "unlocked_count": unlocked_count}
             raise
         points += X_FOLLOW_CLAIM_POINTS
+        user_row = {
+            "device_id": event.device_id,
+            "points": points,
+            "unlocked_count": unlocked_count,
+            "last_seen": datetime.now(timezone.utc).isoformat(),
+            "status": "active",
+        }
+        if event.city is not None:
+            user_row["city"] = event.city
+        if event.platform:
+            user_row["platform"] = event.platform
+        supabase.table("app_users").upsert(user_row, on_conflict="device_id").execute()
+        return {"status": "ok", "points": points, "unlocked_count": unlocked_count}
+
+    elif event.event_type == "pattern_upvote":
+        # +5, once per (device, pattern) — same atomic insert-first pattern
+        # as share_news (db/migrations/008_pattern_upvotes.sql). No human
+        # review gate here: unlike a pattern's headline/episodes, "does a
+        # real person relate to this" has no wrong answer for Claude to get
+        # near, there's nothing to review.
+        pattern_id = event.metadata.get("pattern_id")
+        if not pattern_id:
+            return {"status": "rejected", "reason": "missing_pattern_id", "points": points, "unlocked_count": unlocked_count}
+        try:
+            supabase.table("app_events").insert({
+                "device_id": event.device_id,
+                "event_type": "pattern_upvote",
+                "metadata": event.metadata,
+                "pattern_id": pattern_id,
+            }).execute()
+        except APIError as e:
+            if e.code == "23505":
+                return {"status": "rejected", "reason": "already_upvoted", "points": points, "unlocked_count": unlocked_count}
+            raise
+        points += PATTERN_UPVOTE_POINTS
+        # Not a single atomic increment (no DB function for it, and this
+        # project's convention elsewhere is plain select/update, not rpc) —
+        # a true race between two different devices upvoting the same
+        # pattern in the same instant could drop one increment. The count
+        # only drives a cosmetic pin fill-level, not anything security- or
+        # money-critical, so that's an acceptable cosmetic risk; the actual
+        # abuse vector (one device voting more than once) is what the
+        # unique index above fully closes.
+        pattern_row = supabase.table("city_patterns").select("upvotes").eq("id", pattern_id).limit(1).execute()
+        new_upvotes = (pattern_row.data[0]["upvotes"] if pattern_row.data else 0) + 1
+        supabase.table("city_patterns").update({"upvotes": new_upvotes}).eq("id", pattern_id).execute()
+        user_row = {
+            "device_id": event.device_id,
+            "points": points,
+            "unlocked_count": unlocked_count,
+            "last_seen": datetime.now(timezone.utc).isoformat(),
+            "status": "active",
+        }
+        if event.city is not None:
+            user_row["city"] = event.city
+        if event.platform:
+            user_row["platform"] = event.platform
+        supabase.table("app_users").upsert(user_row, on_conflict="device_id").execute()
+        return {"status": "ok", "points": points, "unlocked_count": unlocked_count, "upvotes": new_upvotes}
+
+    elif event.event_type == "share_pattern":
+        # +10 once per (device, pattern) — identical shape to share_news,
+        # just keyed by pattern_id instead of story_id (same migration as
+        # pattern_upvote above).
+        pattern_id = event.metadata.get("pattern_id")
+        if not pattern_id:
+            return {"status": "rejected", "reason": "missing_pattern_id", "points": points, "unlocked_count": unlocked_count}
+        try:
+            supabase.table("app_events").insert({
+                "device_id": event.device_id,
+                "event_type": "share_pattern",
+                "metadata": event.metadata,
+                "pattern_id": pattern_id,
+            }).execute()
+        except APIError as e:
+            if e.code == "23505":
+                return {"status": "rejected", "reason": "already_shared", "points": points, "unlocked_count": unlocked_count}
+            raise
+        points += SHARE_NEWS_POINTS
         user_row = {
             "device_id": event.device_id,
             "points": points,

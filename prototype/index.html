@@ -1015,6 +1015,144 @@
      bare "Source" — same stamp, same function, just says who it's from. */
   .sheet-src .who { color: var(--ink-strong); font-weight: 700; }
 
+  /* ============ PATTERN PIN — two-tap flow ============
+     DEBUG/LOCAL ONLY, same spirit as SWIPE_DUMMY_PINS above — a parallel,
+     separate overlay system rather than touching #sheet/openSheet/
+     closeSheet, which already carries deeply-tuned swipe-session,
+     confetti, and points logic shared by every other pin. Reuses
+     .sheet-title/.sheet-sub/.sheet-tag/.sheet-rule/.sheet-src directly
+     for visual consistency instead of duplicating that CSS. */
+  .pattern-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.05em;
+    color: #9a3412; background: #fdf0e3; border: 1px solid #e8b98a;
+    border-radius: 20px; padding: 3px 9px;
+  }
+  .pattern-badge.new { color: #1c5a3d; background: #e6f2ea; border-color: #a9d4bb; }
+  /* A playful "Spicy" badge on a genuine health/safety hazard reads as
+     tone-deaf — this is the plain, non-playful alternative synthesis
+     picks for anything tone:"serious" (a real contamination/disease-risk
+     finding, not a relatable civic annoyance). */
+  .pattern-badge.serious { color: var(--ink-strong); background: var(--bg); border-color: var(--aged); }
+
+  #patternCallout {
+    position: fixed; z-index: 7; background: #fffdf8; border: 2px solid var(--pin-ink);
+    border-radius: 12px; padding: 12px 16px 8px; width: 240px; text-align: center;
+    box-shadow: 0 8px 20px rgba(40,25,10,0.22);
+    opacity: 0; pointer-events: none; transition: opacity 0.2s ease, transform 0.2s ease;
+    cursor: pointer; transform: translate(-50%, -100%);
+  }
+  #patternCallout.show { opacity: 1; pointer-events: auto; }
+  #patternCallout .badge-row { margin-bottom: 8px; display: flex; justify-content: center; gap: 6px; }
+  #patternCallout .headline { font-family: 'IBM Plex Sans', sans-serif; font-weight: 600; font-size: 16.5px; color: #1c1c1c; line-height: 1.38; }
+  #patternCallout .desc { font-family: 'IBM Plex Sans', sans-serif; font-weight: 400; font-size: 13px; color: #3a352c; line-height: 1.5; margin-top: 8px; }
+  #patternCallout .expand-chevron { display: flex; justify-content: center; margin-top: 7px; padding-top: 6px; border-top: 1px solid #ece3d6; }
+  #patternCallout .expand-chevron svg { width: 16px; height: 16px; stroke: var(--ink-body); animation: patternChevronBounce 1.6s ease-in-out infinite; }
+  @keyframes patternChevronBounce { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(3px); } }
+  @media (prefers-reduced-motion: reduce) { #patternCallout .expand-chevron svg { animation: none; } }
+
+  #patternBackdrop {
+    position: fixed; inset: 0; z-index: 8; background: rgba(43,43,43,0.35);
+    opacity: 0; pointer-events: none; transition: opacity 0.25s ease;
+  }
+  #patternBackdrop.open { opacity: 1; pointer-events: auto; }
+  #patternSheet {
+    position: fixed; left: 50%; bottom: 0; z-index: 9; transform: translate(-50%, 100%);
+    width: min(440px, calc(100% - 32px)); height: 78vh; overflow: hidden;
+    background: #fffdf8; border-top: 3px solid var(--pin-ink); border-radius: 4px 4px 0 0;
+    transition: transform 0.4s cubic-bezier(.22,1,.36,1);
+  }
+  #patternSheet.open { transform: translate(-50%, 0); }
+  #patternSheet.dragging { transition: none; }
+  .pattern-sheet-handle-zone { padding: 10px 0 6px; display: flex; justify-content: center; cursor: grab; touch-action: none; }
+  .pattern-sheet-handle-zone .pill { width: 34px; height: 4px; background: var(--aged); border-radius: 3px; }
+  .pattern-wire-scroll { height: calc(100% - 30px); overflow-y: auto; padding: 4px 20px 24px; touch-action: pan-y; }
+  .pattern-wire-eyebrow { font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-strong); margin-bottom: 5px; }
+  .pattern-wire-frame {
+    font-family: 'IBM Plex Sans', sans-serif; font-size: 14.5px; color: #3a352c; line-height: 1.55;
+    background: var(--bg); border-left: 3px solid var(--ink-strong); padding: 10px 12px; margin-bottom: 20px; border-radius: 0 4px 4px 0;
+  }
+  .pattern-wire-line { position: relative; padding-left: 22px; }
+  .pattern-wire-line::before {
+    content: ''; position: absolute; left: 6px; top: 6px; bottom: 6px; width: 2px;
+    background: repeating-linear-gradient(0deg, var(--aged), var(--aged) 4px, transparent 4px, transparent 8px);
+  }
+  /* Year divider — for a pattern with many entries, groups them instead
+     of one long undifferentiated scroll. Minimal on purpose: no
+     accordion state, just a label breaking the dashed line. */
+  .pattern-wire-divider {
+    position: relative; margin: 4px 0 14px -22px; padding-left: 22px;
+    font-family: 'IBM Plex Mono', monospace; font-size: 10px; font-weight: 600;
+    color: var(--ink-body); letter-spacing: 0.06em;
+  }
+  .pattern-wire-divider::before { content: ''; position: absolute; left: 6px; top: 50%; width: 9px; height: 1px; background: var(--aged); }
+  .pattern-wire-entry { position: relative; margin-bottom: 20px; }
+  .pattern-wire-entry::before {
+    content: ''; position: absolute; left: -22px; top: 3px; width: 9px; height: 9px;
+    border-radius: 50%; background: #fffdf8; border: 2px solid var(--pin-ink);
+  }
+  .pattern-wire-entry.is-new { background: #f3faf6; border-radius: 0 8px 8px 0; padding: 8px 10px 8px 0; }
+  .pattern-wire-entry.is-new::before { border-color: #1c5a3d; }
+  .pattern-wire-meta-top { display: flex; align-items: baseline; gap: 7px; margin-bottom: 4px; flex-wrap: wrap; }
+  .pattern-wire-date-label { font-family: 'IBM Plex Mono', monospace; font-size: 10px; font-weight: 600; color: var(--ink-title); text-transform: uppercase; letter-spacing: 0.04em; }
+  .pattern-wire-date-when { font-family: 'IBM Plex Mono', monospace; font-size: 10px; color: var(--ink-body); }
+  .pattern-wire-cat { display: inline-block; font-family: 'IBM Plex Mono', monospace; font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-strong); border: 1px solid var(--aged); border-radius: 3px; padding: 1px 5px; }
+  .pattern-wire-new-tag { display: inline-block; font-family: 'IBM Plex Mono', monospace; font-size: 8.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #1c5a3d; background: #e6f2ea; border-radius: 3px; padding: 1px 5px; }
+  /* Reuses .sheet-ts (the news sheet's own header timestamp style) —
+     #patternUpvoteCount only adds the empty-hide behavior .sheet-ts
+     doesn't need, since a news sheet's timestamp is never empty. */
+  #patternUpvoteCount:empty { display: none; }
+  .pattern-wire-headline { font-family: 'IBM Plex Sans', sans-serif; font-weight: 600; font-size: 15px; color: #1c1c1c; line-height: 1.35; margin-bottom: 4px; }
+  .pattern-wire-desc { font-family: 'IBM Plex Sans', sans-serif; font-size: 13.5px; color: #3a352c; line-height: 1.55; margin-bottom: 6px; }
+
+  /* Upvote + share badges for story mode — a separate layer, NOT children
+     of #patternSheet. #patternSheet needs overflow:hidden to clip its own
+     rounded top corners and contain the scrollable timeline beneath, which
+     would also clip these badges since they sit at top:-20px, half outside
+     the sheet's own box. This wrapper mirrors the sheet's exact position/
+     size/transform (including while being dragged) but carries no
+     overflow restriction, so the badges float free above it instead. */
+  #patternBadges {
+    position: fixed; left: 50%; bottom: 0; z-index: 10;
+    width: min(440px, calc(100% - 32px)); height: 78vh;
+    transform: translate(-50%, 100%);
+    transition: transform 0.4s cubic-bezier(.22,1,.36,1);
+    pointer-events: none;
+  }
+  #patternBadges.open { transform: translate(-50%, 0); }
+  #patternBadges.dragging { transition: none; }
+  .pattern-badge-btn {
+    position: absolute; top: -20px; width: 42px; height: 42px; border-radius: 50%;
+    display: flex; align-items: center; justify-content: center; pointer-events: auto;
+    box-shadow: 0 6px 16px rgba(40,25,10,0.3); cursor: pointer; border: 1.5px solid var(--pin-ink);
+    transition: background 0.2s ease, border-color 0.2s ease, opacity 0.4s ease, transform 0.4s ease;
+  }
+  #patternShare { right: 18px; background: var(--ink-strong); }
+  #patternShare svg { width: 19px; height: 19px; color: #fffdf8; }
+  #patternShare .pts-tag {
+    position: absolute; top: -8px; right: -10px; background: #fffdf8; border: 1.5px solid var(--pin-ink);
+    border-radius: 999px; padding: 2px 7px; font-family: 'IBM Plex Mono', monospace; font-size: 9px; font-weight: 700;
+    color: var(--ink-strong); transform: rotate(6deg); pointer-events: none;
+  }
+  #patternUpvote { left: 18px; background: #fffdf8; border-color: var(--ink-strong); }
+  #patternUpvote.voted { background: #1c5a3d; border-color: #1c5a3d; }
+  #patternUpvote.gone, #patternUpvote.hidden { opacity: 0; transform: scale(0.3); pointer-events: none; }
+  #patternUpvote.hidden { transition: none; }
+  #patternUpvote svg { width: 19px; height: 19px; color: var(--ink-strong); stroke-width: 2.4; transition: color 0.15s ease; }
+  #patternUpvote.voted svg { color: #fffdf8; }
+  #patternUpvote.bounce { animation: patternBadgePop 0.4s cubic-bezier(.32,1.6,.5,1) both; }
+  #patternUpvote.wobble { animation: patternBadgeWobble 0.3s ease both; }
+  @keyframes patternBadgePop { 0% { transform: scale(1); } 45% { transform: scale(1.32); } 70% { transform: scale(1.02); } 100% { transform: scale(1.12); } }
+  @keyframes patternBadgeWobble { 0%, 100% { transform: rotate(0deg); } 30% { transform: rotate(-6deg); } 60% { transform: rotate(5deg); } }
+  @media (prefers-reduced-motion: reduce) { #patternUpvote.bounce, #patternUpvote.wobble { animation: none; } }
+  .pattern-pts-tag {
+    position: absolute; top: -8px; left: -6px; background: #fffdf8; border: 1.5px solid var(--pin-ink);
+    border-radius: 999px; padding: 1px 6px; font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 10.5px;
+    color: var(--ink); transform: rotate(-6deg); pointer-events: none; transition: transform 0.2s ease;
+  }
+  .pattern-pts-tag.bump { transform: rotate(-6deg) scale(1.25); }
+
   /* Sticky-note-pad stack: a permanent, always-there peek of the next 1-2
      real upcoming stories, each at its own slight rotation/offset —
      same hand-placed, slightly-askew feel as the app's existing
@@ -1389,6 +1527,170 @@
     font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 14.5px;
     box-shadow: 0 6px 16px rgba(122,74,42,0.35);
   }
+
+  /* ---------------- "what's new" carousel ----------------
+     Prototyped and approved as an artifact first:
+     https://claude.ai/code/artifact/1bb02ba6-f044-4c8e-a36d-c78a40c6df45
+     Every class is wn-prefixed to avoid colliding with this file's many
+     other generically-named rules (.slide, .track, .dot, etc. are common
+     enough elsewhere that a bare name here would be a real risk). */
+  #wnBackdrop {
+    position: fixed; inset: 0; z-index: 80; background: rgba(43,43,43,0.45);
+    opacity: 0; pointer-events: none; transition: opacity 0.3s ease;
+  }
+  #wnBackdrop.show { opacity: 1; pointer-events: auto; }
+  @keyframes wnCardReveal {
+    0% { opacity: 0; transform: translate(-50%, -50%) scale(0.82) translateY(18px); }
+    60% { opacity: 1; }
+    100% { opacity: 1; transform: translate(-50%, -50%) scale(1) translateY(0); }
+  }
+  #wnCard {
+    position: fixed; left: 50%; top: 50%; z-index: 81;
+    width: min(380px, 90vw); height: min(76vh, 560px);
+    background: #fffdf8; border: 1.5px solid var(--pin-ink); border-radius: 20px;
+    box-shadow: 0 24px 54px rgba(30,20,10,0.4);
+    overflow: hidden; display: none; flex-direction: column;
+  }
+  #wnCard.show { display: flex; animation: wnCardReveal 0.7s cubic-bezier(.22,1.3,.4,1) both; }
+  @media (prefers-reduced-motion: reduce) { #wnCard.show { animation: none; transform: translate(-50%, -50%); } }
+
+  .wn-track {
+    flex: 1; display: flex; overflow-x: auto; scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch; scrollbar-width: none;
+  }
+  .wn-track::-webkit-scrollbar { display: none; }
+  .wn-slide {
+    flex: 0 0 100%; scroll-snap-align: start; display: flex; flex-direction: column; align-items: center;
+    padding: 46px 26px 10px; text-align: center;
+  }
+  .wn-slide-art { width: 100%; height: 150px; display: flex; align-items: center; justify-content: center; margin-bottom: 20px; }
+  .wn-slide-art.wn-tall { height: 190px; }
+
+  .wn-eyebrow, .wn-title, .wn-body { opacity: 0; transform: translateY(10px); }
+  .wn-slide.wn-revealed .wn-eyebrow { animation: wnFadeUp 0.5s ease 0.05s both; }
+  .wn-slide.wn-revealed .wn-title { animation: wnFadeUp 0.5s ease 0.14s both; }
+  .wn-slide.wn-revealed .wn-body { animation: wnFadeUp 0.5s ease 0.24s both; }
+  @keyframes wnFadeUp { to { opacity: 1; transform: translateY(0); } }
+  @media (prefers-reduced-motion: reduce) {
+    .wn-eyebrow, .wn-title, .wn-body { opacity: 1; transform: none; animation: none; }
+  }
+  .wn-eyebrow {
+    font-family: 'IBM Plex Mono', monospace; font-size: 10px; letter-spacing: 0.08em; text-transform: uppercase;
+    color: var(--ink-strong); margin-bottom: 8px;
+  }
+  .wn-title {
+    font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 21px; color: var(--ink-title);
+    line-height: 1.25; margin: 0 0 10px; text-wrap: balance;
+  }
+  .wn-body { font-size: 13.5px; color: var(--ink-body); line-height: 1.6; max-width: 280px; }
+
+  /* slide 1 art: the pin itself, popping in then settling into an idle breathe */
+  .wn-art-pin { width: 64px; height: 64px; position: relative; opacity: 0; transform: scale(0.3); }
+  .wn-art-pin svg { width: 100%; height: 100%; overflow: visible; }
+  .wn-outline {
+    fill: none; stroke: var(--pin-ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
+    filter: drop-shadow(0 1px 3px rgba(90,60,30,0.45)) drop-shadow(0 0 1px rgba(245,235,224,0.9)) drop-shadow(0 0 2.4px rgba(220,38,38,0.9));
+  }
+  @keyframes wnPinPopIn { 0% { opacity: 0; transform: scale(0.3); } 55% { opacity: 1; transform: scale(1.18); } 100% { opacity: 1; transform: scale(1); } }
+  @keyframes wnPinBreathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
+  .wn-slide.wn-revealed .wn-art-pin { animation: wnPinPopIn 0.55s cubic-bezier(.32,1.6,.5,1) both, wnPinBreathe 3.2s ease-in-out 0.6s infinite; }
+
+  /* slide 2 art: the real two-tap gesture, auto-looping */
+  .wn-demo-map {
+    position: relative; width: 230px; height: 172px; background: #ffffff;
+    border: 1px solid var(--aged); border-radius: 12px; overflow: hidden;
+  }
+  .wn-demo-pin { position: absolute; left: 50%; top: 56%; transform: translate(-50%, -50%); width: 30px; height: 30px; }
+  .wn-demo-pin svg { width: 100%; height: 100%; overflow: visible; }
+  .wn-demo-pin .wn-outline {
+    stroke-width: 2.6;
+    filter: drop-shadow(0 1px 2px rgba(90,60,30,0.4)) drop-shadow(0 0 1.8px rgba(220,38,38,0.85));
+  }
+  .wn-demo-ripple { position: absolute; border: 2px solid var(--ink-strong); opacity: 0; pointer-events: none; }
+  .wn-demo-ripple-1 { left: 50%; top: 56%; width: 30px; height: 30px; border-radius: 50%; animation: wnRippleFlash 4.5s ease-in-out infinite; }
+  .wn-demo-callout {
+    position: absolute; left: 50%; top: 24%; width: 158px; text-align: left;
+    background: #fffdf8; border: 1.3px solid var(--pin-ink); border-radius: 10px; padding: 8px 10px;
+    box-shadow: 0 6px 14px rgba(40,25,10,0.22); opacity: 0;
+    animation: wnCalloutShow 4.5s ease-in-out infinite;
+  }
+  .wn-demo-callout-badge { font-family: 'IBM Plex Mono', monospace; font-size: 7.5px; text-transform: uppercase; letter-spacing: 0.04em; color: var(--ink-strong); margin-bottom: 3px; }
+  .wn-demo-callout-text { font-family: 'IBM Plex Sans', sans-serif; font-weight: 600; font-size: 10.5px; color: #1c1c1c; line-height: 1.3; }
+  .wn-demo-ripple-2 { left: 50%; top: 24%; width: 158px; height: 42px; border-radius: 10px; animation: wnRippleFlash2 4.5s ease-in-out infinite; }
+  .wn-demo-sheet {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 58%; text-align: left;
+    background: #fffdf8; border-top: 2px solid var(--pin-ink); border-radius: 10px 10px 0 0;
+    padding: 8px 12px; box-shadow: 0 -6px 14px rgba(40,25,10,0.15);
+    transform: translateY(100%); animation: wnSheetSlide 4.5s cubic-bezier(.22,1,.36,1) infinite;
+  }
+  .wn-demo-sheet-handle { width: 22px; height: 3px; background: var(--aged); border-radius: 2px; margin: 0 auto 6px; }
+  .wn-demo-sheet-tag { font-family: 'IBM Plex Mono', monospace; font-size: 7.5px; text-transform: uppercase; color: #524d44; margin-bottom: 4px; }
+  .wn-demo-sheet-title { font-family: 'IBM Plex Sans', sans-serif; font-weight: 600; font-size: 10.5px; color: #1c1c1c; line-height: 1.3; }
+  @keyframes wnRippleFlash {
+    0%, 5% { opacity: 0; transform: translate(-50%, -50%) scale(0.6); }
+    8% { opacity: 0.9; transform: translate(-50%, -50%) scale(1); }
+    15%, 100% { opacity: 0; transform: translate(-50%, -50%) scale(1.5); }
+  }
+  @keyframes wnCalloutShow {
+    0%, 9% { opacity: 0; transform: translate(-50%, -46%) scale(0.85); }
+    16%, 38% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    46%, 100% { opacity: 0; transform: translate(-50%, -52%) scale(0.92); }
+  }
+  @keyframes wnRippleFlash2 {
+    0%, 38% { opacity: 0; transform: translate(-50%, -50%) scale(0.9); }
+    41% { opacity: 0.75; transform: translate(-50%, -50%) scale(1); }
+    48%, 100% { opacity: 0; transform: translate(-50%, -50%) scale(1.2); }
+  }
+  @keyframes wnSheetSlide {
+    0%, 44% { transform: translateY(100%); }
+    58%, 90% { transform: translateY(0%); }
+    98%, 100% { transform: translateY(100%); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .wn-demo-ripple { display: none; }
+    .wn-demo-callout { animation: none; opacity: 0; }
+    .wn-demo-sheet { animation: none; transform: translateY(0); }
+  }
+
+  /* slide 3 art: upvote + share badges, popping in with a beat between them */
+  .wn-art-badges { display: flex; gap: 22px; align-items: center; }
+  .wn-art-badge {
+    width: 46px; height: 46px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 6px 16px rgba(40,25,10,0.3); position: relative; opacity: 0; transform: scale(0.4);
+  }
+  .wn-slide.wn-revealed .wn-art-badge { animation: wnPinPopIn 0.5s cubic-bezier(.32,1.6,.5,1) both; }
+  .wn-slide.wn-revealed .wn-upvote { animation-delay: 0.1s; }
+  .wn-slide.wn-revealed .wn-share { animation-delay: 0.32s; }
+  .wn-upvote { background: #fffdf8; border: 1.5px solid var(--ink-strong); }
+  .wn-upvote svg { width: 20px; height: 20px; color: var(--ink-strong); stroke-width: 2.4; }
+  .wn-share { background: var(--ink-strong); border: 1.5px solid var(--pin-ink); }
+  .wn-share svg { width: 19px; height: 19px; color: #fffdf8; }
+  .wn-pts { position: absolute; top: -9px; left: 50%; transform: translateX(-50%); background: #fffdf8; border: 1.3px solid var(--pin-ink); border-radius: 999px; padding: 1px 6px; font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 9.5px; color: var(--ink); }
+
+  /* slide 4 art: fill-level pins with real counts */
+  .wn-art-fill-row { display: flex; gap: 26px; align-items: flex-end; }
+  .wn-art-fill-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .wn-art-fill-pin { width: 44px; height: 44px; position: relative; }
+  .wn-art-fill-pin svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .wn-fill-mask { position: absolute; inset: 0; clip-path: inset(100% 0 0 0); transition: clip-path 1.3s cubic-bezier(.3,.7,.2,1) 0.3s; }
+  .wn-slide.wn-revealed .wn-fill-mask { clip-path: inset(0 0 0 0); }
+  .wn-stat-pill {
+    font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 12px;
+    border-radius: 999px; padding: 4px 11px; border: 1.5px solid var(--pin-ink);
+    background: #fffdf8; color: var(--ink);
+  }
+  .wn-stat-pill.wn-highlight { background: var(--ink-strong); color: #fffdf8; border-color: var(--pin-ink); }
+
+  .wn-dots-row { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 14px 0 8px; flex: none; }
+  .wn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--aged); transition: background 0.2s ease, transform 0.2s ease; }
+  .wn-dot.wn-on { background: var(--ink-strong); transform: scale(1.3); }
+  .wn-cta-row { padding: 0 24px 22px; flex: none; }
+  .wn-cta-btn {
+    display: block; width: 100%; text-align: center; background: var(--ink-strong); color: #fffdf8;
+    border: 1.5px solid var(--pin-ink); border-radius: 999px; padding: 15px 20px; cursor: pointer;
+    font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 16px;
+    box-shadow: 0 6px 16px rgba(122,74,42,0.35);
+  }
 </style>
 </head>
 <body>
@@ -1565,6 +1867,10 @@
     <span class="label">Read a story</span><span class="amount">+1</span>
   </div>
   <div class="pts-way">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11v10M2 13v6a2 2 0 0 0 2 2h12.3a2 2 0 0 0 2-1.6l1.4-7A2 2 0 0 0 17.7 10H13V5a2 2 0 0 0-2-2L7 11"/></svg>
+    <span class="label">Upvote an event</span><span class="amount">+5</span>
+  </div>
+  <div class="pts-way">
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.5" x2="15.4" y2="6.5"/><line x1="8.6" y1="13.5" x2="15.4" y2="17.5"/></svg>
     <span class="label">Share a story</span><span class="amount">+10</span>
   </div>
@@ -1665,6 +1971,88 @@
   </div>
 </div>
 
+<!-- "What's new" carousel — existing devices only, once per app version.
+     See WHATS_NEW_SEEN_KEY/maybeShowWhatsNewCarousel near map.on('load').
+     Prototyped first: https://claude.ai/code/artifact/1bb02ba6-f044-4c8e-a36d-c78a40c6df45 -->
+<div id="wnBackdrop"></div>
+<div id="wnCard">
+  <div class="wn-track" id="wnTrack">
+
+    <div class="wn-slide">
+      <div class="wn-slide-art">
+        <div class="wn-art-pin">
+          <svg viewBox="0 0 48 48"><g transform="translate(4.8,5.1) scale(0.8)"><path class="wn-outline" d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/></g></svg>
+        </div>
+      </div>
+      <div class="wn-eyebrow">New on the map</div>
+      <div class="wn-title">Introducing Events That Spark Gossip</div>
+      <div class="wn-body">Some things keep happening in your city &mdash; the same flood, the same jam, the same lake that won't stay clean. We started tracking them.</div>
+    </div>
+
+    <div class="wn-slide">
+      <div class="wn-slide-art wn-tall">
+        <div class="wn-demo-map">
+          <div class="wn-demo-pin">
+            <svg viewBox="0 0 48 48"><g transform="translate(4.8,5.1) scale(0.8)"><path class="wn-outline" d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/></g></svg>
+            <div class="wn-demo-ripple wn-demo-ripple-1"></div>
+          </div>
+          <div class="wn-demo-callout">
+            <div class="wn-demo-callout-badge">Known Issue</div>
+            <div class="wn-demo-callout-text">A recurring issue near you</div>
+            <div class="wn-demo-ripple wn-demo-ripple-2"></div>
+          </div>
+          <div class="wn-demo-sheet">
+            <div class="wn-demo-sheet-handle"></div>
+            <div class="wn-demo-sheet-tag">Known Issue &middot; Civic</div>
+            <div class="wn-demo-sheet-title">The full story opens up</div>
+          </div>
+        </div>
+      </div>
+      <div class="wn-eyebrow">Two taps, one story</div>
+      <div class="wn-title">Tap once for the headline, tap again for the full story</div>
+      <div class="wn-body">First tap shows you what it's about. Tap once more and the whole thing opens up &mdash; it stays open until you're done, not a quick flash like a regular pin.</div>
+    </div>
+
+    <div class="wn-slide">
+      <div class="wn-slide-art">
+        <div class="wn-art-badges">
+          <div class="wn-art-badge wn-upvote"><div class="wn-pts">+5</div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11v10M2 13v6a2 2 0 0 0 2 2h12.3a2 2 0 0 0 2-1.6l1.4-7A2 2 0 0 0 17.7 10H13V5a2 2 0 0 0-2-2L7 11"/></svg></div>
+          <div class="wn-art-badge wn-share"><div class="wn-pts">+10</div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.5" x2="15.4" y2="6.5"/><line x1="8.6" y1="13.5" x2="15.4" y2="17.5"/></svg></div>
+        </div>
+      </div>
+      <div class="wn-eyebrow">Relate to it? React.</div>
+      <div class="wn-title">Upvote it, share it, earn points either way</div>
+      <div class="wn-body">Sound familiar? Upvote it. Know someone who needs to see it? Share it. Both count toward unlocking new cities.</div>
+    </div>
+
+    <div class="wn-slide">
+      <div class="wn-slide-art">
+        <div class="wn-art-fill-row">
+          <div class="wn-art-fill-wrap">
+            <div class="wn-art-fill-pin"><svg viewBox="0 0 48 48"><g transform="translate(4.8,5.1) scale(0.8)"><path fill="none" stroke="var(--pin-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/></g></svg></div>
+            <div class="wn-stat-pill">12</div>
+          </div>
+          <div class="wn-art-fill-wrap">
+            <div class="wn-art-fill-pin">
+              <svg viewBox="0 0 48 48"><g transform="translate(4.8,5.1) scale(0.8)"><path fill="none" stroke="var(--pin-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/></g></svg>
+              <div class="wn-fill-mask"><svg viewBox="0 0 48 48"><g transform="translate(4.8,5.1) scale(0.8)"><path fill="var(--ink-strong)" stroke="var(--pin-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/></g></svg></div>
+            </div>
+            <div class="wn-stat-pill wn-highlight">99+</div>
+          </div>
+        </div>
+      </div>
+      <div class="wn-eyebrow">You're not the only one</div>
+      <div class="wn-title">See how many people are reacting to it</div>
+      <div class="wn-body">Every Known Issue shows real people upvoting and sharing it &mdash; so you can see at a glance how many others are dealing with the exact same thing.</div>
+    </div>
+
+  </div>
+  <div class="wn-dots-row" id="wnDotsRow"></div>
+  <div class="wn-cta-row">
+    <button class="wn-cta-btn" id="wnCtaBtn">Next</button>
+  </div>
+</div>
+
 <div class="edge-arrow" id="edgeArrow">
   <svg class="arrow-glow" viewBox="0 0 24 24"><path d="M12 3 L20 18 L12 13.5 L4 18 Z" fill="#2b2b2b"/></svg>
   <svg class="arrow-mark" viewBox="0 0 24 24" fill="none" stroke="#2b2b2b" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
@@ -1696,6 +2084,35 @@
   <div class="sheet-sub" id="sheetSub">—</div>
   <a class="sheet-src" id="sheetSrc" href="#" target="_blank" rel="noopener" onclick="event.stopPropagation()">Source</a>
 </div>
+
+<!-- Pattern pin overlay — separate from #sheet, see the CSS comment above -->
+<div id="patternCallout">
+  <div class="badge-row">
+    <span class="pattern-badge" id="patternCalloutBadge">—</span>
+    <span class="pattern-badge new" id="patternCalloutNewBadge" style="display:none;">New episode</span>
+  </div>
+  <div class="headline" id="patternCalloutHeadline">—</div>
+  <div class="desc" id="patternCalloutDesc">—</div>
+  <div class="expand-chevron"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg></div>
+</div>
+<div id="patternBackdrop"></div>
+<div id="patternSheet">
+  <div class="pattern-sheet-handle-zone" id="patternSheetHandle"><div class="pill"></div></div>
+  <div class="pattern-wire-scroll" id="patternWireScroll"></div>
+</div>
+<!-- Siblings of #patternSheet, not children — see the #patternBadges CSS
+     comment for why: #patternSheet's own overflow:hidden would clip these. -->
+<div id="patternBadges">
+  <button class="pattern-badge-btn" id="patternUpvote" type="button" onclick="event.stopPropagation()">
+    <div class="pattern-pts-tag" id="patternUpvoteTag">+5</div>
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11v10M2 13v6a2 2 0 0 0 2 2h12.3a2 2 0 0 0 2-1.6l1.4-7A2 2 0 0 0 17.7 10H13V5a2 2 0 0 0-2-2L7 11"/></svg>
+  </button>
+  <button class="pattern-badge-btn" id="patternShare" type="button" onclick="event.stopPropagation()">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.5" x2="15.4" y2="6.5"/><line x1="8.6" y1="13.5" x2="15.4" y2="17.5"/></svg>
+    <span class="pts-tag">+10</span>
+  </button>
+</div>
+
 <div class="sheet-peek sheet-peek-1" id="sheetPeek1">
   <div class="sheet-handle"></div>
   <div class="sheet-tag">
@@ -1880,6 +2297,45 @@ function iconSvg(kind, strokeWidth) {
 function fireSvg() {
   return `<svg viewBox="0 0 24 24" fill="none" stroke="var(--fire)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
     <path d="M12 3 C9 7 7 9 7 13 C7 17 9.2 20 12 20 C14.8 20 17 17.3 17 14 C17 12 16 10.5 15 9.5 C15.3 11.5 14.3 12.5 13.3 12 C12.7 11.7 12.6 11 13 10 C13.6 8.5 13 5.5 12 3 Z"/>
+  </svg>`;
+}
+
+// How much a pattern pin's engagement reads on the map: no added badge or
+// number (illegible at pin scale) — the same icon fills from the bottom
+// like a water level, exactly tracking upvotes. Three tiers rather than a
+// smooth continuous mapping, since the fill is a glance-level "how much do
+// people relate to this" signal, not a precise gauge.
+//
+// PLACEHOLDER THRESHOLDS — there is no real vote data yet to calibrate
+// against (this feature just shipped). Picked low on purpose so the fill
+// states are actually visible during this local test window; revisit once
+// real usage data exists to see what counts actually look like in practice.
+function patternFillLevel(upvotes) {
+  if (upvotes >= 25) return 1;
+  if (upvotes >= 5) return 0.42;
+  return 0;
+}
+const PATTERN_ICON_PATH = 'M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z';
+function patternIconSvg(strokeWidth, upvotes, uid) {
+  const level = patternFillLevel(upvotes);
+  let fillLayer = '';
+  if (level > 0) {
+    const top = (level * 100).toFixed(0);
+    const waterline = Math.max(0, level * 100 - 2).toFixed(0);
+    const gradId = `patfill-${uid}`;
+    fillLayer = `<defs><linearGradient id="${gradId}" x1="0" y1="1" x2="0" y2="0">
+        <stop offset="0%" stop-color="var(--ink-strong)"/>
+        <stop offset="${waterline}%" stop-color="var(--ink-strong)"/>
+        <stop offset="${waterline}%" stop-color="#c9916a"/>
+        <stop offset="${top}%" stop-color="#c9916a"/>
+        <stop offset="${top}%" stop-color="transparent"/>
+        <stop offset="100%" stop-color="transparent"/>
+      </linearGradient></defs>
+      <g transform="translate(4.8,5.1) scale(0.8)"><path fill="url(#${gradId})" stroke="none" d="${PATTERN_ICON_PATH}"/></g>`;
+  }
+  return `<svg class="icon-svg" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="${strokeWidth}" stroke-linecap="round" stroke-linejoin="round">
+    ${fillLayer}
+    <g transform="translate(4.8,5.1) scale(0.8)"><path d="${PATTERN_ICON_PATH}"/></g>
   </svg>`;
 }
 
@@ -3545,19 +4001,12 @@ function buildDummySwipeStories() {
     // it — needed to actually test whether the card's translucency
     // works against a real pin, not just bare map tiles.
     { id: 'sw-9', category: 'civic', neighborhood: 'HSR Layout', lng: 77.6395, lat: 12.9105, headline: 'BWSSB schedules desilting work for HSR storm drains', subtitle: 'Sectors 6 and 7 covered first; work starts next week.', source_name: 'Citizen Matters' },
-    // "Known pattern" markers — just a pin category like any other now
+    // "Known pattern" marker — just a pin category like any other
     // (see ICON.pattern), not a bespoke floating-card marker system.
-    // Real researched HSR facts, repeated at tighter nearby coordinates
-    // to keep the deliberately-dense crowding test in place; density is
-    // handled the same way every other pin already handles it (icon,
-    // not permanently-open text), so there's no overlap problem here.
-    { id: 'pt-1', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6360, lat: 12.9121, headline: '9th Main Road, dug up again', subtitle: 'BBMP and BWSSB never coordinated the repair — this is the 10th time in 11 months.', source_name: 'Deccan Herald' },
-    { id: 'pt-2', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6395, lat: 12.9105, headline: 'Sectors 6 & 7 flood, again', subtitle: "Storm drains clog with silt every monsoon; BWSSB hasn't desilted them this year.", source_name: 'Deccan Herald' },
-    { id: 'pt-3', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6330, lat: 12.9145, headline: 'Agara Lake mosquitoes are back', subtitle: "Lake cleaning has lapsed — residents say it's worse than last season.", source_name: '99acres' },
-    { id: 'pt-4', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6375, lat: 12.9090, headline: 'Agara signal is still a mess', subtitle: 'No timing fix since the junction redesign; peak-hour queues now hit 25 minutes.', source_name: '99acres' },
-    { id: 'pt-5', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6345, lat: 12.9133, headline: '9th Main Road, dug up again', subtitle: 'BBMP and BWSSB never coordinated the repair — this is the 10th time in 11 months.', source_name: 'Deccan Herald' },
-    { id: 'pt-6', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6410, lat: 12.9118, headline: 'Sectors 6 & 7 flood, again', subtitle: "Storm drains clog with silt every monsoon; BWSSB hasn't desilted them this year.", source_name: 'Deccan Herald' },
-    { id: 'pt-7', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6355, lat: 12.9098, headline: 'Agara signal is still a mess', subtitle: 'No timing fix since the junction redesign; peak-hour queues now hit 25 minutes.', source_name: '99acres' },
+    // Real content from the actual pattern pipeline (patterns/collect.py
+    // -> human review -> patterns/synthesize.py), not placeholder text —
+    // the 7 fake pt-1..pt-7 entries previously here are gone.
+    { id: 'pt-agara', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6360, lat: 12.9095, headline: 'Agara Lake Accumulates Sewage and Pollution Across Multiple Documented Cycles', subtitle: "Agara Lake, a 98-acre urban lake in Bangalore's HSR Layout, has experienced repeated cycles of water degradation driven by sewage inflow, solid waste dumping, water hyacinth overgrowth, and stormwater overflow, documented across multiple civic and environmental reports.", source_name: 'Earth5R & Citizen Matters' },
   ];
   return raw.map(r => ({
     id: r.id, category: r.category, neighborhood: r.neighborhood,
@@ -3566,6 +4015,269 @@ function buildDummySwipeStories() {
     fetched_at: now, _pos: [r.lng, r.lat],
   }));
 }
+
+// ---------------- pattern pin two-tap flow ----------------
+// DEBUG/LOCAL ONLY. Real content pulled from the actual pattern pipeline
+// (patterns/collect.py -> human review -> patterns/synthesize.py), not
+// placeholder text — keyed by pin id so buildPin's click handler can look
+// up the right pattern for whichever pt-* pin was tapped. hasNewEpisode
+// is false here because that's genuinely this pattern's real state right
+// now (first-ever synthesis, nothing to flag as new yet) — not hardcoded
+// for the demo.
+const PATTERN_DATA = {
+  'pt-agara': {
+    // tone:"serious" (not "light") because of the antibiotic-resistant
+    // bacteria finding — a genuine public-health concern, not relatable
+    // civic annoyance. A playful badge on this would be tone-deaf.
+    tone: 'serious',
+    categoryHint: 'civic',
+    hasNewEpisode: false,
+    upvotes: 0, // real starting value — this feature has no real votes yet, never a seeded placeholder
+    calloutHeadline: 'Agara Lake Accumulates Sewage and Pollution Year After Year',
+    calloutLocation: 'HSR Layout, Bangalore',
+    wireHeader: 'Agara Lake Accumulates Sewage and Pollution Year After Year',
+    frame: 'Agara Lake has faced recurring sewage inflow, water pollution, and invasive vegetation for at least a decade, with multiple documented instances of deterioration since at least 2007, despite periodic revival efforts.',
+    episodes: [
+      { year: '2007', label: 'Early citizen cleanup response', when: 'May 2007', cat: 'civic', headline: 'Residents organize Agara Lake cleanup effort', desc: "About 50 residents of Koramangala and HSR Layout gathered at Agara Lake to clean it up, signaling early recognition of the lake's deterioration.", src: 'Citizen Matters', url: 'https://citizenmatters.in/5-agara-lake/' },
+      { year: '2019', label: 'Documented decline begins', when: 'Jun 2019', cat: 'civic', headline: 'Agara Lake deteriorates into cesspool due to lack of maintenance and garbage dumping', desc: 'Agara Lake became a cesspool and den of anti-social activities due to sustained lack of maintenance and garbage dumping, marking a documented phase of significant decline.', src: 'Citizen Matters', url: 'https://citizenmatters.in/agara-lake-revival-a-saga-of-citizen-government-collaboration/' },
+      { year: '2023', label: null, when: 'Nov 2023', cat: 'civic', headline: 'Agara Lake plagued by littering and water pollution', desc: 'The lake premises and surrounding area face a growing issue of littering both within and outside the lake, compounding water quality problems.', src: 'Bangalore Mirror', url: 'https://bangaloremirror.indiatimes.com/bangalore/others/agara-lake-reclaiming-natural-beauty/articleshow/104866012.cms' },
+      { year: '2024', label: null, when: 'May 2024', cat: 'civic', headline: 'Sewage and wastewater identified as major threats to Agara Lake ecosystem', desc: 'A detailed ecological assessment identifies sewage inflow and wastewater pollution as among the biggest threats to the lake, alongside solid waste and other degradation factors.', src: 'Earth5R', url: 'https://earth5r.org/agara-lake-ecological-revival-bengaluru/' },
+      { year: '2026', label: null, when: 'Jun 2026', cat: 'civic', headline: 'Agara Lake found breeding antibiotic-resistant bacteria', desc: 'A recent study reveals that Agara Lake has become a breeding ground for dangerous, antibiotic-resistant bacteria unaffected by standard antibiotics, posing a public health risk.', src: 'Bangalore Mirror', url: 'https://bangaloremirror.indiatimes.com/bangalore/civic/agara-lake-breeds-drug-defying-germs/articleshow/131866489.cms' },
+      { year: '2026', label: null, when: 'Sep 2026', cat: 'civic', headline: 'Invasive vegetation and nutrient overload threaten Agara Lake water quality', desc: 'Community reports document that the lake is overwhelmed by invasive vegetation and excessive nutrient loads, causing declining water quality, reduced oxygen levels, and ecosystem degradation.', src: 'Reddit', url: 'https://www.reddit.com/r/bangalore/comments/1w0fd3p/bye_bye_agara_lake/' },
+    ],
+  },
+};
+
+let patternStep = 0; // 0 closed, 1 callout, 2 full sheet
+let activePatternPinId = null;
+const patternCalloutEl = document.getElementById('patternCallout');
+const patternBackdropEl = document.getElementById('patternBackdrop');
+const patternSheetEl = document.getElementById('patternSheet');
+const patternSheetHandleEl = document.getElementById('patternSheetHandle');
+const patternWireScrollEl = document.getElementById('patternWireScroll');
+
+// Per-pattern "seen this episode set" tracking — separate from the
+// regular pins' READ_KEY/readSet, since a pattern pin never collapses to
+// a dot (it's ongoing, not a one-off to mark fully read). This only ever
+// tracks "have I seen the CURRENT new episode," cleared the moment a new
+// one actually arrives server-side.
+const PATTERN_SEEN_KEY = 'elara_pattern_seen';
+function patternEpisodeSeen(pinId) {
+  try { return JSON.parse(localStorage.getItem(PATTERN_SEEN_KEY) || '{}')[pinId] === true; } catch { return false; }
+}
+function markPatternEpisodeSeen(pinId) {
+  try {
+    const seen = JSON.parse(localStorage.getItem(PATTERN_SEEN_KEY) || '{}');
+    seen[pinId] = true;
+    localStorage.setItem(PATTERN_SEEN_KEY, JSON.stringify(seen));
+  } catch {}
+}
+
+// "Have I upvoted this pattern, ever" — client-side mirror of the
+// server's real one-vote-per-device enforcement (db/migrations/
+// 008_pattern_upvotes.sql), so the badge stays gone across sessions
+// instead of only for the current one. The server's unique index is what
+// actually prevents double-counting if this ever gets out of sync (e.g.
+// storage cleared) — this is purely "don't even show the badge again."
+const PATTERN_UPVOTED_KEY = 'elara_pattern_upvoted';
+function patternUpvoted(pinId) {
+  try { return JSON.parse(localStorage.getItem(PATTERN_UPVOTED_KEY) || '{}')[pinId] === true; } catch { return false; }
+}
+function markPatternUpvoted(pinId) {
+  try {
+    const voted = JSON.parse(localStorage.getItem(PATTERN_UPVOTED_KEY) || '{}');
+    voted[pinId] = true;
+    localStorage.setItem(PATTERN_UPVOTED_KEY, JSON.stringify(voted));
+  } catch {}
+}
+
+function renderPatternCallout(pinId) {
+  const d = PATTERN_DATA[pinId];
+  const showNew = d.hasNewEpisode && !patternEpisodeSeen(pinId);
+  const badgeEl = document.getElementById('patternCalloutBadge');
+  if (d.tone === 'serious') {
+    badgeEl.textContent = '⚠️ Documented Concern';
+    badgeEl.className = 'pattern-badge serious';
+  } else {
+    badgeEl.textContent = '🌶️ Spicy';
+    badgeEl.className = 'pattern-badge';
+  }
+  document.getElementById('patternCalloutNewBadge').style.display = showNew ? 'inline-flex' : 'none';
+  document.getElementById('patternCalloutHeadline').textContent = d.calloutHeadline;
+  // The category word is derived from CATEGORY_LABEL, never hand-typed —
+  // a literal lowercase "civic" baked into calloutDesc is exactly the bug
+  // this caused (CATEGORY_LABEL already exists as the one correct source,
+  // same one renderPatternSheet's own tag line uses).
+  document.getElementById('patternCalloutDesc').innerHTML =
+    `${d.calloutLocation} &middot; ${CATEGORY_LABEL[d.categoryHint] || d.categoryHint}`;
+}
+
+// Empty string (not "0 upvotes") when there's nothing to show yet —
+// zero is not information worth a line of its own, same reasoning as
+// dropping "date unavailable" on an episode with no known date.
+function upvoteCountLabel(n) {
+  if (!n) return '';
+  const shown = n > 99 ? '99+' : n;
+  return `${shown} upvote${n === 1 ? '' : 's'}`;
+}
+
+function renderPatternSheet(pinId) {
+  const d = PATTERN_DATA[pinId];
+  let html = `
+    <div class="sheet-tag">
+      <span class="sheet-category">${CATEGORY_LABEL.pattern}${d.categoryHint ? ' &middot; ' + (CATEGORY_LABEL[d.categoryHint] || d.categoryHint) : ''}</span>
+      <span class="sheet-ts" id="patternUpvoteCount">${upvoteCountLabel(d.upvotes)}</span>
+    </div>
+    <hr class="sheet-rule">
+    <div class="sheet-title">${d.wireHeader}</div>
+    <div class="pattern-wire-eyebrow">Summary</div>
+    <div class="pattern-wire-frame">${d.frame}</div>
+    <div class="pattern-wire-line">`;
+  let lastYear = null;
+  for (const e of d.episodes) {
+    if (e.year && e.year !== lastYear) {
+      html += `<div class="pattern-wire-divider">${e.year}</div>`;
+      lastYear = e.year;
+    }
+    // No date chip at all when none is known — an explicit "date
+    // unavailable" repeated on every entry is noise, not information,
+    // same lesson as dropping the generic "Recurred" label earlier.
+    // Absence just reads as absence.
+    const whenChip = e.when ? `<span class="pattern-wire-date-when">${e.when}</span>` : '';
+    const labelChip = e.label ? `<span class="pattern-wire-date-label">${e.label}</span>${e.when ? '<span class="pattern-wire-date-when">&middot;</span>' : ''}` : '';
+    const srcLink = e.url
+      ? `<a class="sheet-src" href="${e.url}" target="_blank" rel="noopener">Source: <span class="who">${e.src}</span></a>`
+      : `<span class="sheet-src">Source: <span class="who">${e.src}</span></span>`;
+    html += `<div class="pattern-wire-entry${e.isNew ? ' is-new' : ''}">
+      <div class="pattern-wire-meta-top">${e.isNew ? '<span class="pattern-wire-new-tag">New</span>' : ''}${labelChip}${whenChip}<span class="pattern-wire-cat">${e.cat}</span></div>
+      <div class="pattern-wire-headline">${e.headline}</div>
+      <div class="pattern-wire-desc">${e.desc}</div>
+      ${srcLink}
+    </div>`;
+  }
+  html += `</div>`;
+  patternWireScrollEl.innerHTML = html;
+}
+
+function positionPatternCallout(pinOuterEl) {
+  const r = pinOuterEl.getBoundingClientRect();
+  patternCalloutEl.style.left = (r.left + r.width / 2) + 'px';
+  patternCalloutEl.style.top = (r.top - 12) + 'px';
+}
+
+const patternBadgesEl = document.getElementById('patternBadges');
+const patternUpvoteEl = document.getElementById('patternUpvote');
+const patternShareEl = document.getElementById('patternShare');
+const patternUpvoteTagEl = document.getElementById('patternUpvoteTag');
+
+// Only ever called while opening onto a fresh pinId (never mid-vote), so
+// resetting every transient class here can't clobber an in-flight tap
+// animation — see awardPatternUpvoteBonus for the live-vote path instead.
+function renderPatternBadges(pinId) {
+  patternUpvoteEl.classList.remove('voted', 'bounce', 'wobble', 'gone');
+  patternUpvoteEl.classList.toggle('hidden', patternUpvoted(pinId));
+}
+
+function setPatternStep(pinId, step) {
+  patternStep = step;
+  activePatternPinId = step > 0 ? pinId : null;
+  patternCalloutEl.classList.toggle('show', step === 1);
+  patternBackdropEl.classList.toggle('open', step >= 2);
+  patternSheetEl.classList.toggle('open', step >= 2);
+  patternBadgesEl.classList.toggle('open', step >= 2);
+  if (step >= 2 && pinId) {
+    renderPatternSheet(pinId);
+    renderPatternBadges(pinId);
+    if (PATTERN_DATA[pinId].hasNewEpisode) {
+      markPatternEpisodeSeen(pinId);
+      document.getElementById('patternCalloutNewBadge').style.display = 'none';
+    }
+    // Pure analytics, same shape as the regular sheet's own story_open —
+    // only fires here (the callout->full-sheet transition), not on every
+    // setPatternStep call, since this branch only runs when pinId is
+    // genuinely entering step 2.
+    track('pattern_open', { pattern_id: pinId, category: PATTERN_DATA[pinId].categoryHint });
+  }
+}
+
+function closePatternOverlay() { if (patternStep > 0) setPatternStep(null, 0); }
+
+function openPatternCallout(item, pinOuterEl) {
+  // Opening a pattern pin closes the regular sheet if it's open — single
+  // active popup across the whole map, same principle either system uses
+  // internally.
+  if (sheetIsFirstRead !== undefined && backdropEl.classList.contains('open')) closeSheet();
+  if (activePatternPinId === item.id && patternStep > 0) return; // re-tapping an already-open pin is a no-op
+  renderPatternCallout(item.id);
+  positionPatternCallout(pinOuterEl);
+  setPatternStep(item.id, 1);
+}
+
+document.getElementById('patternCallout').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (patternStep === 1) setPatternStep(activePatternPinId, 2);
+});
+patternBackdropEl.addEventListener('click', closePatternOverlay);
+
+// Story-mode drag-to-dismiss with scroll-position handoff: dragging from
+// the handle always works; dragging from inside the scrollable content
+// only starts a dismiss-drag once that content is already at the top —
+// otherwise it's just a normal scroll. See the standalone prototype this
+// was validated in for the full reasoning.
+let pDragActive = false, pDragStartY = 0, pDragFromHandle = false;
+const P_DISMISS_THRESHOLD = 90;
+function pStartDrag(clientY, fromHandle) {
+  pDragActive = true; pDragStartY = clientY; pDragFromHandle = fromHandle;
+  patternSheetEl.classList.add('dragging');
+  patternBadgesEl.classList.add('dragging');
+}
+function pMoveDrag(clientY) {
+  if (!pDragActive) return;
+  const dy = clientY - pDragStartY;
+  if (dy <= 0) {
+    patternSheetEl.style.transform = 'translate(-50%, 0)';
+    patternBadgesEl.style.transform = 'translate(-50%, 0)';
+    return;
+  }
+  if (!pDragFromHandle && patternWireScrollEl.scrollTop > 0) { pEndDrag(null); return; }
+  patternSheetEl.style.transform = `translate(-50%, ${dy}px)`;
+  patternBadgesEl.style.transform = `translate(-50%, ${dy}px)`;
+}
+function pEndDrag(clientY) {
+  if (!pDragActive) return;
+  const dy = typeof clientY === 'number' ? clientY - pDragStartY : 0;
+  patternSheetEl.classList.remove('dragging');
+  patternBadgesEl.classList.remove('dragging');
+  patternSheetEl.style.transform = '';
+  patternBadgesEl.style.transform = '';
+  pDragActive = false;
+  if (dy > P_DISMISS_THRESHOLD) closePatternOverlay();
+}
+patternSheetHandleEl.addEventListener('pointerdown', (e) => { e.stopPropagation(); pStartDrag(e.clientY, true); patternSheetHandleEl.setPointerCapture(e.pointerId); });
+patternSheetHandleEl.addEventListener('pointermove', (e) => { if (pDragActive && pDragFromHandle) pMoveDrag(e.clientY); });
+patternSheetHandleEl.addEventListener('pointerup', (e) => { if (pDragActive && pDragFromHandle) pEndDrag(e.clientY); });
+patternWireScrollEl.addEventListener('pointerdown', (e) => { if (patternWireScrollEl.scrollTop <= 0) pStartDrag(e.clientY, false); });
+patternWireScrollEl.addEventListener('pointermove', (e) => { if (pDragActive && !pDragFromHandle) pMoveDrag(e.clientY); });
+patternWireScrollEl.addEventListener('pointerup', (e) => { if (pDragActive && !pDragFromHandle) pEndDrag(e.clientY); });
+patternWireScrollEl.addEventListener('pointercancel', () => pEndDrag(null));
+// Equivalent of the regular sheet's own source_click — delegated, since
+// the timeline renders a fresh set of per-episode source links on every
+// renderPatternSheet() call rather than one fixed #sheetSrc element.
+patternWireScrollEl.addEventListener('click', (e) => {
+  const link = e.target.closest('a.sheet-src[href]');
+  if (link && activePatternPinId) track('pattern_source_click', { pattern_id: activePatternPinId, url: link.href });
+});
+
+// Tap elsewhere on the map (not a pin, not the callout/sheet) dismisses
+// the callout — MapLibre's own click only fires for clicks that land on
+// the map canvas itself, never bubbling from marker DOM elements, so this
+// naturally never fires for a pin tap.
+map.on('click', () => { if (patternStep === 1) closePatternOverlay(); });
+// A genuine user drag of the map also dismisses the callout (it's
+// anchored to a screen position that's no longer meaningful once the
+// map's moved) — 'dragstart' only, not 'move', so this never fires for
+// the regular sheet's own programmatic flyTo.
+map.on('dragstart', () => { if (patternStep === 1) closePatternOverlay(); });
 
 function haversineMeters(a, b) {
   const R = 6371000;
@@ -3655,15 +4367,36 @@ function buildPin(item, revealedNow) {
     outer.classList.add('active');
     // Fire-mark means "breaking/new" — wrong signal for a known pattern,
     // which is ongoing/recurring by definition, not a fresh single story.
-    const showFire = fresh && !readSet.has(id) && item.category !== 'pattern';
-    inner.innerHTML = iconSvg(kind, strokeForSize(ICON_BASE)) + (showFire ? `<div class="fire-mark">${fireSvg()}</div>` : '');
+    // A pattern itself isn't "fresh" (it's ongoing/recurring by
+    // definition), but a newly-added episode within it genuinely is —
+    // these two readings aren't in conflict, the exception just needed
+    // adding once patterns could actually have a has-new-episode state.
+    // Pattern pins use their own independent "new episode seen" tracking
+    // (patternEpisodeSeen), never the regular readSet — that's a separate
+    // concern (this pin as a whole, read or not) that should never gate
+    // the fire mark here, including via stale readSet data from before
+    // this pin type existed.
+    const showFire = item.category === 'pattern'
+      ? (PATTERN_DATA[id] && PATTERN_DATA[id].hasNewEpisode && !patternEpisodeSeen(id))
+      : (fresh && !readSet.has(id));
+    const iconMarkup = item.category === 'pattern'
+      ? patternIconSvg(strokeForSize(ICON_BASE), (PATTERN_DATA[id] && PATTERN_DATA[id].upvotes) || 0, id)
+      : iconSvg(kind, strokeForSize(ICON_BASE));
+    inner.innerHTML = iconMarkup + (showFire ? `<div class="fire-mark">${fireSvg()}</div>` : '');
   }
   function paintLoading() {
     inner.innerHTML = `<div class="dots-loading"><span></span><span></span><span></span></div>`;
   }
   // Read pins collapse to a small dot — minimal footprint, still fully
   // tappable to reopen the sheet and re-read (timestamp recalculates live).
+  // A pattern pin must NEVER do this, full stop — it's a persistent
+  // reference, not a one-off to consume and shrink away. Guarded here at
+  // the source (not just by never calling markRead for one) so stale
+  // readSet data from before this pin type existed — or any future code
+  // path that marks one read by accident — can never visually collapse
+  // it either.
   function paintDot() {
+    if (item.category === 'pattern') { paintActive(); return; }
     outer.classList.remove('loading', 'active');
     outer.classList.add('dotstate');
     inner.innerHTML = `<div class="dot-el"></div>`;
@@ -3693,6 +4426,11 @@ function buildPin(item, revealedNow) {
     e.stopPropagation();
     if (outer.classList.contains('loading')) return;
     if (menuOpen) setMenuOpen(false);
+    if (item.category === 'pattern' && PATTERN_DATA[item.id]) {
+      openPatternCallout(item, outer);
+      return;
+    }
+    closePatternOverlay(); // tapping any regular pin closes a pattern overlay if one's open
     openSheet(item, outer);
   });
 
@@ -3708,6 +4446,24 @@ function buildPin(item, revealedNow) {
   const pin = { marker, outer, inner, item, revealed: revealedNow, applyScale, paintActive, paintDot };
   applyTopicFilter(pin);
   return pin;
+}
+
+// Looks up a live pin by item id to re-render it in place after its
+// upvote count changes — e.g. so the fill level updates immediately
+// instead of only on the next natural repaint (zoom change, re-reveal).
+function repaintPatternPin(pinId) {
+  const pin = markers.find(p => p.item.id === pinId);
+  if (pin) pin.paintActive();
+}
+
+// Only updates the label if that pattern's sheet is the one currently
+// open — renderPatternSheet already writes the right value from scratch
+// on every open, this just keeps it live without a full re-render while
+// the sheet is sitting open through a vote.
+function refreshPatternUpvoteCountLabel(pinId) {
+  if (activePatternPinId !== pinId) return;
+  const el = document.getElementById('patternUpvoteCount');
+  if (el) el.textContent = upvoteCountLabel(PATTERN_DATA[pinId].upvotes);
 }
 
 function resolveToActive(pin) {
@@ -4370,8 +5126,10 @@ const sheetShareEl = document.getElementById('sheetShare');
 // Same "balloon pop" celebration as the sheet's own first-read award
 // (fireBurst + floating amount + badge bump), just parameterized for a
 // different amount/origin/event — see awardPoint() above for why each
-// piece uses .animate() instead of a CSS class toggle.
-function awardShareBonus(origin, storyId) {
+// piece uses .animate() instead of a CSS class toggle. eventType/metaKey
+// let the pattern sheet's share badge reuse this exact celebration under
+// its own dedup key (share_pattern/pattern_id) instead of duplicating it.
+function awardShareBonus(origin, storyId, eventType = 'share_news', metaKey = 'story_id') {
   points += SHARE_NEWS_POINTS;
   setPoints(points);
   updatePointsDisplay();
@@ -4386,7 +5144,7 @@ function awardShareBonus(origin, storyId) {
   }
   renderCityLocks();
 
-  track('share_news', { story_id: storyId }).then(res => {
+  track(eventType, { [metaKey]: storyId }).then(res => {
     if (!res) return;
     if (res.status === 'rejected') {
       // No real reward happened server-side (already shared this story
@@ -4425,6 +5183,91 @@ sheetShareEl.addEventListener('click', async () => {
 
   await shareContent({ title: currentSheetItem.headline, url: shareUrl });
 });
+
+const PATTERN_UPVOTE_POINTS = 5;
+
+// Optimistic award (same shape as awardShareBonus/awardPoint): credit the
+// points and fade the badge immediately, then reconcile against the
+// server's atomic one-vote-per-device check — only that check is the real
+// source of truth (see db/migrations/008_pattern_upvotes.sql); a rejected
+// response here would only happen from a stale localStorage flag (storage
+// cleared, a second device) and rolls the optimistic bonus back.
+function awardPatternUpvoteBonus(pinId) {
+  const d = PATTERN_DATA[pinId];
+  d.upvotes = (d.upvotes || 0) + 1;
+  points += PATTERN_UPVOTE_POINTS;
+  setPoints(points);
+  updatePointsDisplay();
+  const r = patternUpvoteEl.getBoundingClientRect();
+  const origin = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  fireBurst(origin);
+  playFloatPlusOne(origin, `+${PATTERN_UPVOTE_POINTS}`);
+  playBadgeBump();
+  spawnPointsFrags();
+  if (!pointsReady && points >= NEXT_UNLOCK_COST) {
+    pointsReady = true;
+    pointsBadgeEl.classList.add('ready');
+    playBadgeGlowPop();
+  }
+  renderCityLocks();
+  markPatternUpvoted(pinId);
+  repaintPatternPin(pinId);
+  refreshPatternUpvoteCountLabel(pinId);
+
+  track('pattern_upvote', { pattern_id: pinId }).then(res => {
+    if (!res) return;
+    if (res.status === 'rejected') {
+      points -= PATTERN_UPVOTE_POINTS;
+      setPoints(points);
+      updatePointsDisplay();
+      pointsReady = points >= NEXT_UNLOCK_COST;
+      pointsBadgeEl.classList.toggle('ready', pointsReady);
+      renderCityLocks();
+      d.upvotes = Math.max(0, d.upvotes - 1);
+      repaintPatternPin(pinId);
+      refreshPatternUpvoteCountLabel(pinId);
+      return;
+    }
+    if (typeof res.points === 'number' && res.points !== points) {
+      points = res.points;
+      setPoints(points);
+      updatePointsDisplay();
+      pointsReady = points >= NEXT_UNLOCK_COST;
+      pointsBadgeEl.classList.toggle('ready', pointsReady);
+      renderCityLocks();
+    }
+    if (typeof res.upvotes === 'number') {
+      d.upvotes = res.upvotes;
+      repaintPatternPin(pinId);
+      refreshPatternUpvoteCountLabel(pinId);
+    }
+  });
+}
+
+patternUpvoteEl.addEventListener('click', () => {
+  if (!activePatternPinId || patternUpvoted(activePatternPinId)) return;
+  patternUpvoteEl.classList.add('voted', 'bounce');
+  patternUpvoteTagEl.classList.add('bump');
+  awardPatternUpvoteBonus(activePatternPinId);
+  // Badge did its one job — nothing left for it to do once the vote is
+  // cast, so it fades out rather than lingering as a permanent marker
+  // (same reasoning as the sheet's own one-time share celebration, just
+  // taken one step further: here the control itself disappears, not only
+  // the celebration around it).
+  setTimeout(() => patternUpvoteEl.classList.add('gone'), 950);
+});
+
+patternShareEl.addEventListener('click', async () => {
+  if (!activePatternPinId) return;
+  const d = PATTERN_DATA[activePatternPinId];
+  const shareUrl = _isLocalHost
+    ? `${API}/s/pattern/${activePatternPinId}`
+    : `${CANONICAL_APP_URL}/s/pattern/${activePatternPinId}`;
+  const r = patternShareEl.getBoundingClientRect();
+  awardShareBonus({ x: r.left + r.width / 2, y: r.top + r.height / 2 }, activePatternPinId, 'share_pattern', 'pattern_id');
+  await shareContent({ title: d.wireHeader, url: shareUrl });
+});
+
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible' && awaitingReturnFromSource) {
     awaitingReturnFromSource = false;
@@ -5002,6 +5845,83 @@ onboardCtaEl.addEventListener('click', () => {
   hideHomeCityPopup();
 });
 
+// ---------------- "what's new" carousel ----------------
+// Prototyped and approved as an artifact first:
+// https://claude.ai/code/artifact/1bb02ba6-f044-4c8e-a36d-c78a40c6df45
+//
+// The gating rule this whole thing exists to get right: a brand-new
+// install has never seen an "old" version of the app, so a "NEW!" callout
+// about something it's never experienced as new would just be confusing —
+// every major app (changelog/what's-new prompts) reserves this for
+// existing installs updating across a version boundary, never for a fresh
+// install. See map.on('load') below: a fresh install (no STORED_HOME_CITY_NAME
+// yet) silently records APP_VERSION as already-seen and skips straight to
+// the regular city-picker onboarding; only a returning device with an
+// OLDER stored version ever sees this carousel, and only once per version.
+const APP_VERSION = '1.1.0'; // bump this alongside mobile/package.json at actual release time
+const WHATS_NEW_SEEN_KEY = 'elara_whats_new_seen_version';
+const wnBackdropEl = document.getElementById('wnBackdrop');
+const wnCardEl = document.getElementById('wnCard');
+const wnTrackEl = document.getElementById('wnTrack');
+const wnSlides = Array.from(wnTrackEl.children);
+const wnDotsRowEl = document.getElementById('wnDotsRow');
+const wnCtaBtnEl = document.getElementById('wnCtaBtn');
+let wnActive = 0;
+let wnOnClose = null;
+
+wnSlides.forEach((_, i) => {
+  const d = document.createElement('div');
+  d.className = 'wn-dot' + (i === 0 ? ' wn-on' : '');
+  wnDotsRowEl.appendChild(d);
+});
+const wnDots = Array.from(wnDotsRowEl.children);
+
+// Re-triggerable every visit (not just the first time a slide is seen) —
+// remove the class, force a reflow, add it back, so swiping back to an
+// earlier slide replays its reveal instead of sitting there pre-finished.
+function wnReplay(slide) {
+  slide.classList.remove('wn-revealed');
+  void slide.offsetWidth;
+  slide.classList.add('wn-revealed');
+}
+
+function wnSetActive(i) {
+  wnActive = i;
+  wnDots.forEach((d, idx) => d.classList.toggle('wn-on', idx === i));
+  wnReplay(wnSlides[i]);
+  wnCtaBtnEl.textContent = i === wnSlides.length - 1 ? "Got it, let's explore" : 'Next';
+}
+
+wnTrackEl.addEventListener('scroll', () => {
+  const i = Math.round(wnTrackEl.scrollLeft / wnTrackEl.clientWidth);
+  if (i !== wnActive) wnSetActive(i);
+});
+
+wnCtaBtnEl.addEventListener('click', () => {
+  if (wnActive < wnSlides.length - 1) {
+    wnTrackEl.scrollTo({ left: wnTrackEl.clientWidth * (wnActive + 1), behavior: 'smooth' });
+    return;
+  }
+  wnBackdropEl.classList.remove('show');
+  wnCardEl.classList.remove('show');
+  localStorage.setItem(WHATS_NEW_SEEN_KEY, APP_VERSION);
+  if (wnOnClose) { const cb = wnOnClose; wnOnClose = null; cb(); }
+});
+
+// Returns true if the carousel is actually opening (caller should defer
+// its own post-boot steps — walkthrough, x-follow banner — to onClose
+// instead of firing them in parallel underneath a full-screen takeover).
+function maybeShowWhatsNewCarousel(onClose) {
+  const seenVersion = localStorage.getItem(WHATS_NEW_SEEN_KEY);
+  if (seenVersion === APP_VERSION) return false; // already seen this exact version
+  wnOnClose = onClose;
+  wnTrackEl.scrollTo({ left: 0 });
+  wnSetActive(0);
+  wnBackdropEl.classList.add('show');
+  wnCardEl.classList.add('show');
+  return true;
+}
+
 // ---------------- first-run walkthrough ----------------
 // Prototyped and approved as an artifact first:
 // https://claude.ai/code/artifact/821ff9cf-b38e-40e3-92ce-929cb0310d59
@@ -5250,8 +6170,17 @@ xFollowCtaEl.addEventListener('click', () => {
 map.on('load', () => {
   initReveal();
   loadCityData(BOOT_CITY_ID, true).then(() => {
-    if (!STORED_HOME_CITY_NAME) showHomeCityPopup();
-    else {
+    if (!STORED_HOME_CITY_NAME) {
+      // Brand-new install — there is no "old version" for this device to
+      // have used, so silently mark the current version seen (never
+      // retroactively show the carousel later) and go straight to the
+      // normal first-launch city picker instead.
+      localStorage.setItem(WHATS_NEW_SEEN_KEY, APP_VERSION);
+      showHomeCityPopup();
+    } else if (!maybeShowWhatsNewCarousel(() => {
+      setTimeout(maybeStartWalkthrough, 500);
+      setTimeout(maybeShowXFollowBanner, 900);
+    })) {
       setTimeout(maybeStartWalkthrough, 500);
       setTimeout(maybeShowXFollowBanner, 900);
     }

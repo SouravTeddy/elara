@@ -1,0 +1,301 @@
+"""Local-only review tool. Lists pending/needs_rereview patterns from
+city_patterns and lets you approve or discard them. Never exposes the
+Supabase service key to the browser — it stays server-side; the page talks
+to this server's own small API instead.
+
+Run with: .venv/bin/python3 -m patterns.review_server
+Then open http://127.0.0.1:8777
+"""
+from __future__ import annotations
+import os
+import sys
+
+from dotenv import load_dotenv
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
+
+from fastapi import FastAPI, HTTPException
+from fastapi.responses import HTMLResponse
+import uvicorn
+
+from pydantic import BaseModel
+
+import anthropic
+
+from db.supabase_client import get_supabase_client
+from patterns.match import compute_match_key
+from patterns.run_synthesis import run_synthesis_for_approved
+
+app = FastAPI()
+supabase = get_supabase_client()
+_claude_client = anthropic.Anthropic(api_key=os.environ.get("ANTHROPIC_API_KEY", ""))
+
+
+class MoveSnippetRequest(BaseModel):
+    link: str
+    new_place_label: str
+
+
+class ExcludeSnippetRequest(BaseModel):
+    link: str
+
+
+@app.get("/api/patterns")
+def list_patterns():
+    if supabase is None:
+        raise HTTPException(500, "No Supabase client configured")
+    res = (
+        supabase.table("city_patterns")
+        .select("*")
+        .in_("status", ["pending"])
+        .order("created_at", desc=True)
+        .execute()
+    )
+    rereview = (
+        supabase.table("city_patterns")
+        .select("*")
+        .eq("needs_rereview", True)
+        .execute()
+    )
+    return {"pending": res.data, "needs_rereview": rereview.data}
+
+
+@app.post("/api/patterns/{pattern_id}/approve")
+def approve(pattern_id: str):
+    supabase.table("city_patterns").update({
+        "status": "approved", "needs_rereview": False, "reviewed_at": "now()",
+    }).eq("id", pattern_id).execute()
+    return {"ok": True}
+
+
+@app.post("/api/patterns/{pattern_id}/discard")
+def discard(pattern_id: str):
+    supabase.table("city_patterns").update({
+        "status": "discarded", "needs_rereview": False, "reviewed_at": "now()",
+    }).eq("id", pattern_id).execute()
+    return {"ok": True}
+
+
+def _remove_snippet(pattern: dict, link: str) -> list[dict]:
+    return [s for s in (pattern.get("raw_snippets") or []) if s.get("link") != link]
+
+
+@app.post("/api/patterns/{pattern_id}/snippets/exclude")
+def exclude_snippet(pattern_id: str, body: ExcludeSnippetRequest):
+    """Reviewer decided this one snippet is just noise — drop it from
+    this pattern entirely, don't move it anywhere."""
+    pattern = supabase.table("city_patterns").select("*").eq("id", pattern_id).limit(1).execute().data
+    if not pattern:
+        raise HTTPException(404, "pattern not found")
+    remaining = _remove_snippet(pattern[0], body.link)
+    supabase.table("city_patterns").update({"raw_snippets": remaining}).eq("id", pattern_id).execute()
+    return {"ok": True, "remaining": len(remaining)}
+
+
+@app.post("/api/patterns/{pattern_id}/snippets/move")
+def move_snippet(pattern_id: str, body: MoveSnippetRequest):
+    """Reviewer decided this snippet actually belongs to a different (or
+    brand-new) storyline — moves it there, creating the destination
+    pattern as a new pending candidate if it doesn't already exist."""
+    source = supabase.table("city_patterns").select("*").eq("id", pattern_id).limit(1).execute().data
+    if not source:
+        raise HTTPException(404, "pattern not found")
+    source = source[0]
+    moved_snippet = next((s for s in (source.get("raw_snippets") or []) if s.get("link") == body.link), None)
+    if moved_snippet is None:
+        raise HTTPException(404, "snippet not found on this pattern")
+
+    remaining = _remove_snippet(source, body.link)
+    supabase.table("city_patterns").update({"raw_snippets": remaining}).eq("id", pattern_id).execute()
+
+    city = source["city"]
+    match_key = compute_match_key(city, body.new_place_label)
+    dest = supabase.table("city_patterns").select("*").eq("match_key", match_key).limit(1).execute().data
+    if dest:
+        dest = dest[0]
+        dest_snippets = dest.get("raw_snippets") or []
+        if not any(s.get("link") == body.link for s in dest_snippets):
+            dest_snippets = dest_snippets + [moved_snippet]
+        supabase.table("city_patterns").update({"raw_snippets": dest_snippets}).eq("id", dest["id"]).execute()
+        return {"ok": True, "destination": "existing", "destination_id": dest["id"]}
+    else:
+        new_row = supabase.table("city_patterns").insert({
+            "city": city,
+            "neighborhood": source.get("neighborhood"),
+            "place_label": body.new_place_label,
+            "match_key": match_key,
+            "status": "pending",
+            "raw_snippets": [moved_snippet],
+        }).execute()
+        return {"ok": True, "destination": "new", "destination_id": new_row.data[0]["id"]}
+
+
+@app.post("/api/run-synthesis")
+def run_synthesis_endpoint():
+    """Triggered by the 'Run Synthesis' button — processes every currently
+    approved pattern in one batch. This is the real Claude-token-cost step;
+    it only runs when you click it, never automatically."""
+    log = run_synthesis_for_approved(supabase, _claude_client)
+    return {"log": log}
+
+
+@app.get("/", response_class=HTMLResponse)
+def index():
+    return """
+<!doctype html><html><head><meta charset="utf-8">
+<title>Pattern Review</title>
+<style>
+  body { font-family: -apple-system, sans-serif; background: #ece3d6; color: #4a3222; padding: 24px; max-width: 760px; margin: 0 auto; }
+  h1 { color: #5c3a20; font-size: 20px; }
+  .card { background: #fffdf8; border: 1.5px solid #c9b8a3; border-radius: 10px; padding: 16px 18px; margin-bottom: 14px; }
+  .card.rereview { border-color: #a34a1f; }
+  .place { font-weight: 600; font-size: 15px; color: #5c3a20; }
+  .meta { font-family: monospace; font-size: 11px; color: #8a6a4e; margin: 2px 0 10px; }
+  .snippet { font-size: 12.5px; color: #4a3222; border-left: 2px solid #ece3d6; padding: 6px 0 6px 10px; margin-bottom: 6px; }
+  .snippet.tag-incident { border-left-color: #1c5a3d; }
+  .snippet.tag-future, .snippet.tag-unrelated { opacity: 0.55; }
+  .snippet b { color: #5c3a20; }
+  .gloss { display: flex; align-items: baseline; gap: 6px; margin-top: 3px; }
+  .gloss-tag {
+    font-family: monospace; font-size: 9px; text-transform: uppercase; padding: 1px 5px; border-radius: 3px;
+    background: #ece3d6; color: #8a6a4e; flex: none;
+  }
+  .gloss-tag.incident { background: #e6f2ea; color: #1c5a3d; }
+  .gloss-tag.future, .gloss-tag.unrelated { background: #fdeee5; color: #a34a1f; }
+  .gloss-note { font-size: 11.5px; color: #8a6a4e; font-style: italic; }
+  .snippet-actions { margin-top: 4px; display: flex; gap: 6px; align-items: center; }
+  .snippet-actions button { font-size: 10px; padding: 3px 8px; margin: 0; }
+  .snippet-actions input { font-size: 10px; padding: 3px 6px; border: 1px solid #c9b8a3; border-radius: 3px; width: 140px; }
+  .snippets { max-height: 320px; overflow-y: auto; margin-bottom: 12px; }
+  button { font-family: monospace; font-size: 12px; padding: 7px 14px; border-radius: 4px; cursor: pointer; margin-right: 8px; border: 1.5px solid #c9b8a3; background: #fffdf8; color: #4a3222; }
+  .approve { background: #e6f2ea; border: 1.5px solid #1c5a3d; color: #1c5a3d; }
+  .discard { background: #fdeee5; border: 1.5px solid #a34a1f; color: #a34a1f; }
+  .exclude-btn { background: #fdeee5; border-color: #c9b8a3; color: #a34a1f; }
+  .move-btn { background: #ece3d6; border-color: #c9b8a3; color: #5c3a20; }
+  .rereview-tag { font-family: monospace; font-size: 10px; color: #a34a1f; text-transform: uppercase; }
+  .empty { color: #8a6a4e; font-style: italic; }
+  .legend { font-size: 11px; color: #8a6a4e; margin-bottom: 16px; line-height: 1.6; }
+  .synth-section { margin-top: 24px; padding-top: 16px; border-top: 2px solid #c9b8a3; }
+  .synth-btn { background: #5c3a20; border-color: #5c3a20; color: #fffdf8; font-size: 13px; padding: 10px 18px; }
+  .synth-btn:disabled { opacity: 0.5; cursor: wait; }
+  .synth-log { margin-top: 12px; font-size: 12px; }
+  .synth-log .entry { padding: 6px 0; border-bottom: 1px dashed #ece3d6; }
+  .synth-log .ok { color: #1c5a3d; }
+  .synth-log .insufficient, .synth-log .failed { color: #a34a1f; }
+  .howto {
+    background: #fffdf8; border: 1.5px solid #c9b8a3; border-radius: 8px; padding: 12px 16px;
+    margin-bottom: 20px; font-size: 12px; line-height: 1.7;
+  }
+  .howto .step { margin-bottom: 4px; }
+  .howto code {
+    background: #ece3d6; padding: 2px 6px; border-radius: 3px; font-family: monospace; font-size: 11.5px;
+  }
+</style></head>
+<body>
+<h1>Pattern review</h1>
+<div class="howto">
+  <div class="step"><b>To get fresh candidates to review</b> (run weekly, not daily):</div>
+  <div class="step">1. Open a terminal, go to <code>/Users/souravbiswas/Downloads/elara</code></div>
+  <div class="step">2. Run: <code>.venv/bin/python3 -m patterns.collect</code></div>
+  <div class="step">3. Come back and reload this page</div>
+  <div class="step">4. After approving/discarding below, click the "Run Synthesis" button at the bottom of this page (writes the final headline/episodes for anything you approved — this is the step that spends Claude tokens, only runs when you click it)</div>
+</div>
+<div class="legend">
+  <span class="gloss-tag incident">incident</span> a dated occurrence — real evidence &nbsp;
+  <span class="gloss-tag">background</span> describes the place, not an event &nbsp;
+  <span class="gloss-tag future">future</span> a planned project, not something that recurred &nbsp;
+  <span class="gloss-tag">opinion</span> a community reaction, not confirmed fact &nbsp;
+  <span class="gloss-tag unrelated">unrelated</span> probably noise<br>
+  These are Claude's read of what each snippet <i>is</i>, not a verdict on the story — you decide that.
+  Use Exclude to drop a snippet as noise, or Move to send it to a different/new storyline.
+</div>
+<div id="list" class="empty">Loading...</div>
+
+<div class="synth-section">
+  <button class="synth-btn" id="synthBtn" onclick="runSynthesis()">Run Synthesis (approved patterns only — spends Claude tokens)</button>
+  <div class="synth-log" id="synthLog"></div>
+</div>
+
+<script>
+function escAttr(s) { return (s||'').replace(/'/g, "&#39;").replace(/"/g, "&quot;"); }
+
+async function load() {
+  const res = await fetch('/api/patterns');
+  const data = await res.json();
+  const all = [...data.needs_rereview.map(p => ({...p, _rereview: true})), ...data.pending];
+  const list = document.getElementById('list');
+  if (all.length === 0) { list.innerHTML = '<p class="empty">Nothing to review.</p>'; return; }
+  list.innerHTML = all.map(p => `
+    <div class="card ${p._rereview ? 'rereview' : ''}">
+      ${p._rereview ? '<div class="rereview-tag">Previously discarded — new evidence found</div>' : ''}
+      <div class="place">${p.place_label} &middot; ${p.city}</div>
+      <div class="meta">${(p.raw_snippets||[]).length} snippets collected</div>
+      <div class="snippets">${(p.raw_snippets||[]).map(s => {
+        const g = s.gloss;
+        const tag = g ? g.tag : null;
+        return `<div class="snippet ${tag ? 'tag-'+tag : ''}">
+          <b>${s.domain}</b>: ${s.title}<br>${s.snippet||''}
+          ${g ? `<div class="gloss"><span class="gloss-tag ${tag}">${tag}</span><span class="gloss-note">${g.note}</span></div>` : ''}
+          <div class="snippet-actions">
+            <button class="exclude-btn" onclick="excludeSnippet('${p.id}', '${escAttr(s.link)}')">Exclude</button>
+            <input type="text" placeholder="move to place..." id="move-${p.id}-${escAttr(s.link).replace(/[^a-zA-Z0-9]/g,'')}">
+            <button class="move-btn" onclick="moveSnippet('${p.id}', '${escAttr(s.link)}', this.previousElementSibling.value)">Move</button>
+          </div>
+        </div>`;
+      }).join('')}</div>
+      <button class="approve" onclick="act('${p.id}','approve')">Approve</button>
+      <button class="discard" onclick="act('${p.id}','discard')">Discard</button>
+    </div>
+  `).join('');
+}
+async function act(id, action) {
+  await fetch(`/api/patterns/${id}/${action}`, { method: 'POST' });
+  load();
+}
+async function excludeSnippet(patternId, link) {
+  await fetch(`/api/patterns/${patternId}/snippets/exclude`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ link }),
+  });
+  load();
+}
+async function moveSnippet(patternId, link, newPlaceLabel) {
+  if (!newPlaceLabel) { alert('Type a place name to move this snippet to.'); return; }
+  await fetch(`/api/patterns/${patternId}/snippets/move`, {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ link, new_place_label: newPlaceLabel }),
+  });
+  load();
+}
+async function runSynthesis() {
+  const btn = document.getElementById('synthBtn');
+  const logEl = document.getElementById('synthLog');
+  btn.disabled = true; btn.textContent = 'Running...';
+  logEl.innerHTML = '';
+  try {
+    const res = await fetch('/api/run-synthesis', { method: 'POST' });
+    const data = await res.json();
+    if (data.log.length === 0) {
+      logEl.innerHTML = '<div class="entry">No approved patterns to synthesize.</div>';
+    } else {
+      logEl.innerHTML = data.log.map(e => {
+        if (e.status === 'ok') return `<div class="entry ok">${e.place_label}, ${e.city}: "${e.headline}" — ${e.episode_count} episodes written</div>`;
+        if (e.status === 'insufficient') return `<div class="entry insufficient">${e.place_label}, ${e.city}: insufficient — ${e.detail}</div>`;
+        return `<div class="entry failed">${e.place_label}, ${e.city}: failed — ${e.detail}</div>`;
+      }).join('');
+    }
+  } catch (err) {
+    logEl.innerHTML = `<div class="entry failed">Request failed: ${err}</div>`;
+  }
+  btn.disabled = false; btn.textContent = 'Run Synthesis (approved patterns only — spends Claude tokens)';
+  load();
+}
+load();
+</script>
+</body></html>
+"""
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="127.0.0.1", port=8777)

@@ -1,0 +1,158 @@
+"""Claude-only synthesis step. Runs ONLY over patterns a human has already
+approved — this file never decides whether something is a real pattern,
+only how to write it up once a person already has. Encodes every content
+rule worked out this session: headline formula, category accuracy, legal
+safety, honest date precision, no generic filler labels.
+"""
+from __future__ import annotations
+import json
+import os
+import re
+import sys
+
+import anthropic
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+_VALID_CATEGORIES = {"news", "protest", "traffic", "business", "civic", "crime"}
+_VALID_PRECISIONS = {"day", "month", "year", "unknown"}
+
+_SYSTEM_PROMPT = """You are writing the copy for a "recurring local pattern" story on a city map app, from real search-result snippets a human has already reviewed and confirmed is a genuine recurring local issue (a place that floods, a river that pollutes, a road that jams — repeatedly, not once).
+
+You do NOT decide whether this is a real pattern — a human already did. Your only job is composing the copy from the snippets given, following these rules exactly:
+
+HEADLINE FORMULA — [Place] + a real vivid verb for what keeps recurring + a CONCRETE frequency fact, grounded in the snippets.
+- The frequency part must be specific, not a vague word. "Floods Repeatedly" is NOT acceptable — it says nothing a reader couldn't already guess. Use an actual count ("Floods 24 Times a Monsoon") or a real cadence ("Floods Nearly Every Monsoon", "Foams Up Every Festival Season") — something a snippet actually supports.
+- No nicknames (e.g. never "The Subway That Can't Swim" or "Traffic Black Hole") — a nickname risks reading as mockery of a place or the people there.
+- No lifted quotes in the headline — never wrap a community quote in quotation marks as the headline itself.
+- No blame, no intent, no accusation of any person or institution. Always "this keeps happening," never "they ignore it" or "the government hides this."
+
+FRAME (the one-sentence summary) — starts with the actual subject name (never "Reported shut to..." with the subject missing), states the real aggregate fact: how many times / over how long, grounded only in the snippets given.
+
+EPISODES — one per genuinely distinct dated REAL-WORLD occurrence, not one per source. Rules:
+- MERGE first: if several snippets (even from different domains — Facebook, Instagram, a news outlet) are clearly describing the SAME real-world event (same rough date, same specific incident), that is ONE episode, not several. Cite the single most authoritative source among them (prefer a named news outlet over social media). Creating near-duplicate episodes that just restate the same occurrence from different platforms is the most common mistake here — actively check for this before finalizing the list.
+- This merge rule applies EVEN WHEN NO SNIPPET HAS A CLEAR DATE, but ONLY merge undated snippets that restate the SAME specific claim in different words (e.g. three snippets all just saying "subway floods during heavy rain" are one episode, not three). Do NOT merge undated snippets just because they lack dates if they describe genuinely DIFFERENT specific findings or aspects (e.g. "garbage dumping degraded the lake," "stormwater overflow is a threat," and "the lake breeds antibiotic-resistant bacteria" are three distinct real findings, not restatements of one thing, even though none has a date — keep them as separate episodes). The test is content, not date presence: same specific claim = merge; different specific claim = keep separate.
+- After merging, keep only occurrences that are actually distinguishable from each other (different dates, or clearly different incidents) — a handful of real distinct episodes beats a long list of restatements. Aim for roughly 3-6 episodes total; needing more than that is a signal you haven't merged enough.
+- occurred_at: each snippet has a "Found in search results" line when Serper provided one — USE THIS as your primary date signal, don't default to unknown when it's available. "day-accurate" lines give you a real occurred_at + occurred_precision:"day". "month-level only" lines mean you know roughly which month — use occurred_precision:"month" with that year-month, never a specific day you don't actually know. Only fall back to occurred_precision:"unknown" when a snippet has no date line AND its own text gives no date either — "unknown" should be the exception, not the default, now that real date signal is being provided.
+- label: ONLY set when genuinely informative (e.g. "First reported", "Just added", "Follow-up" when an episode is a direct consequence of the one before it). For an ordinary middle entry with nothing distinguishing to say, leave label null — do NOT write generic filler like "Recurred" on every entry; repeating the same filler word across many entries is noise, not information.
+- category: exactly one of news, protest, traffic, business, civic, crime — pick the one that actually matches the episode's content (e.g. river pollution is "civic", not generic "news"; a dated news report of a traffic jam is "traffic").
+- Do not include an episode that is actually a different story (e.g. a crime or a tragedy at the same location, unrelated to the recurring civic pattern itself) — if a snippet describes something like a crime, assault, or death at the location, leave it out entirely rather than fold it into the pattern's tone.
+- Cite the real source name from the snippet's domain/title (e.g. "NDTV", "CNN", "The Hindu") — if a snippet itself is an opinion or claim (not a snippet from a reputable news outlet), do not state its claim as fact; either omit it or make clear in the description that it is as-reported, not confirmed independently.
+
+CATEGORY_HINT — the single most common category among your chosen episodes.
+
+TONE — "light" or "serious". This controls which badge the app shows — "light" patterns get a playful "Spicy" badge, "serious" ones get a plain, non-playful badge instead. Get this right; a playful badge on a genuine hazard reads as tone-deaf.
+- "serious": ANY episode describes a real public-health, safety, or environmental-hazard finding — disease risk, contamination, antibiotic-resistant bacteria, structural collapse risk, anything a reader should take as a genuine warning, not a relatable annoyance.
+- "light": the whole pattern is relatable civic friction with no hazard finding — a road that always jams, a signal that's never fixed, a subway that floods and inconveniences commuters. Mildly funny/exasperating, not alarming.
+- When in doubt between the two, pick "serious" — the cost of being too playful about a real hazard is much higher than being slightly too serious about an annoyance.
+
+If the provided snippets do NOT actually support a coherent recurring pattern (e.g. they're all about different unrelated things, or there's only one real occurrence), return {"insufficient": true, "reason": "..."} instead of forcing a story.
+
+Return ONLY valid JSON, no other text, in this exact shape:
+{"headline": "...", "frame": "...", "category_hint": "news|protest|traffic|business|civic|crime", "tone": "light|serious", "episodes": [{"label": "..."|null, "occurred_at": "YYYY-MM-DD"|"YYYY-MM"|"YYYY"|null, "occurred_precision": "day|month|year|unknown", "category": "...", "headline": "...", "description": "...", "source_name": "...", "source_url": "..."|null}]}
+"""
+
+
+def _build_user_prompt(place_label: str, city: str, snippets: list[dict]) -> str:
+    lines = [f"Place: {place_label}, {city}\n\nReal search snippets collected:\n"]
+    for i, s in enumerate(snippets, 1):
+        date_line = ""
+        search_date = s.get("search_date")
+        parsed_date = s.get("parsed_date")
+        if parsed_date:
+            # A relative string ("1 month ago") only ever means "roughly
+            # this month," not a specific day — flagging that here so the
+            # day-level date computed from it doesn't get treated as more
+            # precise than it actually is. An absolute string ("30 May
+            # 2024") is genuinely day-accurate.
+            is_relative = search_date and "ago" in search_date.lower()
+            if is_relative:
+                date_line = f"\n   Found in search results: {search_date!r} (approx. {parsed_date[:7]} — month-level only, NOT a specific day)"
+            else:
+                date_line = f"\n   Found in search results: {search_date!r} (parsed: {parsed_date}, day-accurate)"
+        lines.append(f"{i}. [{s.get('domain','')}] {s.get('title','')}\n   {s.get('snippet','')}\n   URL: {s.get('link','')}{date_line}\n")
+    return "\n".join(lines)
+
+
+def synthesize(place_label: str, city: str, snippets: list[dict], client: anthropic.Anthropic | None = None) -> dict:
+    client = client or anthropic.Anthropic()
+    # Output is a handful of merged episodes, not one per snippet, but
+    # scale with input size anyway as a safety margin — fixed budgets have
+    # already caused one silent truncation in this file, don't repeat it.
+    max_tokens = max(4096, len(snippets) * 80)
+    user_prompt = _build_user_prompt(place_label, city, snippets)
+
+    for attempt in range(2):
+        response = client.messages.create(
+            model="claude-haiku-4-5-20251001",
+            max_tokens=max_tokens,
+            system=_SYSTEM_PROMPT,  # prompt caching tested and doesn't activate — see gloss.py's note, same reason (prompt too short to meet the minimum cacheable size)
+            messages=[{"role": "user", "content": user_prompt}],
+        )
+        text = response.content[0].text.strip()
+        if text.startswith("```"):
+            text = text.split("```")[1]
+            if text.startswith("json"):
+                text = text[4:]
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as e:
+            truncated = response.stop_reason == "max_tokens"
+            raise ValueError(
+                f"Synthesis output wasn't valid JSON ({'response was cut off at max_tokens — raise the budget further' if truncated else 'malformed output, not a length issue'}): {e}"
+            ) from e
+
+        if data.get("insufficient"):
+            return data
+
+        try:
+            _validate(data)
+            return data
+        except AssertionError as e:
+            if attempt == 0:
+                user_prompt = (
+                    _build_user_prompt(place_label, city, snippets)
+                    + f"\n\nYour previous attempt failed this check: {e}\nFix only that — keep everything else that was already correct."
+                )
+                continue
+            raise
+
+
+def _validate(data: dict) -> None:
+    """Fail loudly rather than silently write bad data — this is the one
+    place a model's output lands straight in the real app, so malformed
+    output should error out, not get coerced into something plausible."""
+    assert isinstance(data.get("headline"), str) and data["headline"], "missing headline"
+    assert isinstance(data.get("frame"), str) and data["frame"], "missing frame"
+    assert data.get("category_hint") in _VALID_CATEGORIES, f"bad category_hint: {data.get('category_hint')!r}"
+    assert data.get("tone") in ("light", "serious"), f"bad tone: {data.get('tone')!r}"
+    episodes = data.get("episodes")
+    assert isinstance(episodes, list) and episodes, "no episodes"
+    # A blunt "too many undated episodes" count check used to live here,
+    # but it was wrong: tested live against Agara Lake, where 4 undated
+    # episodes were genuinely distinct findings (garbage dumping,
+    # stormwater overflow, sewage, antibiotic-resistant bacteria), not
+    # duplicates — the count alone can't tell "6 copies of one flood
+    # report" apart from "6 real distinct findings that happen to lack
+    # dates." That distinction needs the model's own judgment (now asked
+    # for explicitly above: same specific claim = merge, different claim
+    # = keep), not a count threshold. No programmatic substitute for it
+    # here — rely on the prompt instruction + human review of the raw
+    # snippets catching a real over-fragmentation case instead.
+    for e in episodes:
+        assert e.get("category") in _VALID_CATEGORIES, f"bad episode category: {e.get('category')!r}"
+        assert e.get("occurred_precision") in _VALID_PRECISIONS, f"bad occurred_precision: {e.get('occurred_precision')!r}"
+        assert isinstance(e.get("headline"), str) and e["headline"], "episode missing headline"
+        assert isinstance(e.get("description"), str) and e["description"], "episode missing description"
+        assert isinstance(e.get("source_name"), str) and e["source_name"], "episode missing source_name"
+        # Headline formula check — reject nickname-style ("The X that...")
+        # or quote-led headlines outright rather than let them through.
+        h = data["headline"]
+        assert not re.match(r'^(the|a)\s', h, re.IGNORECASE), f"headline reads like a nickname, not place+verb+frequency: {h!r}"
+        assert '"' not in h and "'" not in h.replace("don't", "").replace("isn't", ""), f"headline appears to lift a quote: {h!r}"
+        # "Repeatedly"/"Often"/etc. are exactly the vague filler the prompt
+        # explicitly bans — caught two real cases of this slipping through
+        # with no programmatic check at all, so it's enforced here now,
+        # not just asked for in the prompt text.
+        vague_frequency_words = r"\b(repeatedly|often|frequently|regularly|sometimes|occasionally)\b"
+        assert not re.search(vague_frequency_words, h, re.IGNORECASE), f"headline uses a vague frequency word instead of a concrete fact: {h!r}"
