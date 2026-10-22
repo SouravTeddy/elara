@@ -3849,11 +3849,21 @@ function playPillPop(pill, turningOn) {
   ], { duration: 480, easing: 'cubic-bezier(.34,1.4,.6,1)', fill: 'forwards' });
 }
 
-function applyTopicFilter(pin) {
-  const topics = assignTopics(pin.item);
+// Single source of truth for "does this item pass the active topic
+// filter" — used both to decide pin visibility on the map (applyTopicFilter)
+// and to build the swipe-between-stories chain (buildSwipePath), so the
+// two can never drift apart. Before this, swiping chained through every
+// loaded story regardless of the filter, so a user filtered down to just
+// "Civic" could swipe into a Crime or Business story that wasn't even
+// visible as a pin on their own map.
+function matchesActiveTopics(item) {
+  const topics = assignTopics(item);
   const noneOrAllSelected = activeTopics.size === 0 || activeTopics.size === ALL_TOPICS_COUNT;
-  const visible = noneOrAllSelected || topics.some(t => activeTopics.has(t));
-  pin.outer.style.display = visible ? '' : 'none';
+  return noneOrAllSelected || topics.some(t => activeTopics.has(t));
+}
+
+function applyTopicFilter(pin) {
+  pin.outer.style.display = matchesActiveTopics(pin.item) ? '' : 'none';
 }
 
 filterRowEl.querySelectorAll('.filter-pill').forEach(pill => {
@@ -4319,7 +4329,14 @@ function buildNearestNeighborPath(originItem, eligibleItems) {
 // pin read earlier in the SAME session must still show it (per spec), so
 // swipeStep() never rebuilds or re-filters this array mid-session.
 function buildSwipePath(originItem) {
-  const pool = markers.map(m => m.item).filter(it => it.id === originItem.id || !readSet.has(it.id));
+  // Cycles through what's actually visible on the map right now — same
+  // topic filter the pins themselves obey (see matchesActiveTopics) — not
+  // every story ever loaded for the city. The origin story always stays
+  // in the pool regardless (same exception read-state already gets):
+  // you can't swipe away from the story you're currently looking at.
+  const pool = markers.map(m => m.item).filter(it =>
+    it.id === originItem.id || (!readSet.has(it.id) && matchesActiveTopics(it))
+  );
   return buildNearestNeighborPath(originItem, pool);
 }
 
