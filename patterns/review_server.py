@@ -289,7 +289,11 @@ def index():
   .type-tag.pattern { background: #e6f2ea; color: #1c5a3d; }
   .theme-label { font-weight: 600; font-size: 14.5px; color: #5c3a20; margin: 2px 0 6px; }
   .theme-summary { font-size: 12.5px; color: #4a3222; line-height: 1.5; margin-bottom: 8px; }
-  .theme-sources { font-size: 10.5px; color: #8a6a4e; margin-bottom: 10px; }
+  .source-count { font-family: monospace; font-weight: 700; font-size: 13px; color: #5c3a20; margin: 4px 0 8px; }
+  .theme-sources { margin-bottom: 10px; }
+  .source-row { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 11px; padding: 3px 0; border-bottom: 1px dashed #ece3d6; }
+  .source-row a { color: #8a6a4e; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .source-when { font-family: monospace; color: #a3a39a; flex: none; }
   .theme-sources a { color: #8a6a4e; }
   .picked-tag { font-family: monospace; font-size: 10px; color: #1c5a3d; text-transform: uppercase; margin-left: 8px; }
   .pick-btn { background: #e6f2ea; border: 1.5px solid #1c5a3d; color: #1c5a3d; }
@@ -341,15 +345,22 @@ async function loadDiscovery() {
     const typeTag = t.theme_type === 'viral_moment' ? '<span class="type-tag viral">viral moment</span>'
       : t.theme_type === 'local_flavor' ? '<span class="type-tag flavor">local flavor</span>'
       : '<span class="type-tag pattern">recurring pattern</span>';
-    const sources = (t.source_results||[]).slice(0, 4).map(s =>
-      `<a href="${s.link}" target="_blank">${s.domain}${typeof s.age_days === 'number' ? ` (${s.age_days}d ago)` : ''}</a>`
-    ).join(', ');
+    const sourceList = t.source_results || [];
+    // Scan-first, not read-first: title/theme, how many independent
+    // sources (the actual pick-confidence signal — see the discussion
+    // this replaced "read the paragraph" with), and each one's real link
+    // + date, nothing else. theme_summary is still stored (synthesis
+    // still needs it) but deliberately not rendered here.
+    const sourceRows = sourceList.map(s => {
+      const when = typeof s.age_days === 'number' ? `${s.age_days}d ago` : (s.date || 'date unknown');
+      return `<div class="source-row"><a href="${s.link}" target="_blank">${s.domain}</a><span class="source-when">${when}</span></div>`;
+    }).join('');
     return `
     <div class="theme-card ${t.status === 'picked' ? 'picked' : ''}">
       <div class="theme-city">${place} ${typeTag}</div>
       <div class="theme-label">${t.theme_label}${t.status === 'picked' ? '<span class="picked-tag">Picked</span>' : ''}</div>
-      <div class="theme-summary">${t.theme_summary}</div>
-      <div class="theme-sources">Sources: ${sources}</div>
+      <div class="source-count">${sourceList.length} source${sourceList.length === 1 ? '' : 's'}</div>
+      <div class="theme-sources">${sourceRows}</div>
       ${t.status === 'picked'
         ? `<button class="skip-btn" onclick="skipTheme('${t.id}')">Unpick</button>`
         : `<button class="pick-btn" onclick="pickTheme('${t.id}')">Pick</button><button class="skip-btn" onclick="skipTheme('${t.id}')">Skip</button>`}
