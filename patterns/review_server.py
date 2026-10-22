@@ -312,7 +312,17 @@ def index():
     <div class="step">4. Pick the themes worth looking into (free, no cost), skip the rest</div>
     <div class="step">5. Click "Run Seeder on Picked Themes" below &mdash; this is the step that spends Serper+Claude tokens, only runs what you picked</div>
   </div>
-  <div id="discoveryList" class="empty">Loading...</div>
+  <!-- Split by theme_type, not one flat mixed list — these two never
+       come from the same discover.py run (recurring patterns: discover.py
+       / discover.py patterns; viral moments: discover.py viral) and
+       nothing auto-clears an old run's unresolved themes, so a flat list
+       made it look like an unrelated viral item from a completely
+       different neighborhood/run had somehow shown up as part of a
+       pattern-specific review. -->
+  <h2 style="font-size:13px; color:#5c3a20; margin:18px 0 6px;">Recurring patterns</h2>
+  <div id="patternDiscoveryList" class="empty">Loading...</div>
+  <h2 style="font-size:13px; color:#5c3a20; margin:22px 0 6px;">Viral moments</h2>
+  <div id="viralDiscoveryList" class="empty">Loading...</div>
   <button class="synth-btn" id="seederBtn" onclick="runSeeder()">Run Seeder on Picked Themes (spends tokens)</button>
   <div class="synth-log" id="seederLog"></div>
 </div>
@@ -335,38 +345,47 @@ def index():
 <script>
 function escAttr(s) { return (s||'').replace(/'/g, "&#39;").replace(/"/g, "&quot;"); }
 
+function renderThemeCard(t) {
+  const place = t.neighborhood ? `${t.neighborhood.replace(/_/g,' ')}, ${t.city}` : t.city;
+  const typeTag = t.theme_type === 'viral_moment' ? '<span class="type-tag viral">viral moment</span>'
+    : t.theme_type === 'local_flavor' ? '<span class="type-tag flavor">local flavor</span>'
+    : '<span class="type-tag pattern">recurring pattern</span>';
+  const sourceList = t.source_results || [];
+  // Scan-first, not read-first: title/theme, how many independent
+  // sources (the actual pick-confidence signal — see the discussion
+  // this replaced "read the paragraph" with), and each one's real link
+  // + date, nothing else. theme_summary is still stored (synthesis
+  // still needs it) but deliberately not rendered here.
+  const sourceRows = sourceList.map(s => {
+    const when = typeof s.age_days === 'number' ? `${s.age_days}d ago` : (s.date || 'date unknown');
+    return `<div class="source-row"><a href="${s.link}" target="_blank">${s.domain}</a><span class="source-when">${when}</span></div>`;
+  }).join('');
+  return `
+  <div class="theme-card ${t.status === 'picked' ? 'picked' : ''}">
+    <div class="theme-city">${place} ${typeTag}</div>
+    <div class="theme-label">${t.theme_label}${t.status === 'picked' ? '<span class="picked-tag">Picked</span>' : ''}</div>
+    <div class="source-count">${sourceList.length} source${sourceList.length === 1 ? '' : 's'}</div>
+    <div class="theme-sources">${sourceRows}</div>
+    ${t.status === 'picked'
+      ? `<button class="skip-btn" onclick="skipTheme('${t.id}')">Unpick</button>`
+      : `<button class="pick-btn" onclick="pickTheme('${t.id}')">Pick</button><button class="skip-btn" onclick="skipTheme('${t.id}')">Skip</button>`}
+  </div>
+`;
+}
+
 async function loadDiscovery() {
   const res = await fetch('/api/discovery');
   const data = await res.json();
-  const el = document.getElementById('discoveryList');
-  if (data.themes.length === 0) { el.innerHTML = '<p class="empty">No discovery themes yet &mdash; run patterns.discover.</p>'; return; }
-  el.innerHTML = data.themes.map(t => {
-    const place = t.neighborhood ? `${t.neighborhood.replace(/_/g,' ')}, ${t.city}` : t.city;
-    const typeTag = t.theme_type === 'viral_moment' ? '<span class="type-tag viral">viral moment</span>'
-      : t.theme_type === 'local_flavor' ? '<span class="type-tag flavor">local flavor</span>'
-      : '<span class="type-tag pattern">recurring pattern</span>';
-    const sourceList = t.source_results || [];
-    // Scan-first, not read-first: title/theme, how many independent
-    // sources (the actual pick-confidence signal — see the discussion
-    // this replaced "read the paragraph" with), and each one's real link
-    // + date, nothing else. theme_summary is still stored (synthesis
-    // still needs it) but deliberately not rendered here.
-    const sourceRows = sourceList.map(s => {
-      const when = typeof s.age_days === 'number' ? `${s.age_days}d ago` : (s.date || 'date unknown');
-      return `<div class="source-row"><a href="${s.link}" target="_blank">${s.domain}</a><span class="source-when">${when}</span></div>`;
-    }).join('');
-    return `
-    <div class="theme-card ${t.status === 'picked' ? 'picked' : ''}">
-      <div class="theme-city">${place} ${typeTag}</div>
-      <div class="theme-label">${t.theme_label}${t.status === 'picked' ? '<span class="picked-tag">Picked</span>' : ''}</div>
-      <div class="source-count">${sourceList.length} source${sourceList.length === 1 ? '' : 's'}</div>
-      <div class="theme-sources">${sourceRows}</div>
-      ${t.status === 'picked'
-        ? `<button class="skip-btn" onclick="skipTheme('${t.id}')">Unpick</button>`
-        : `<button class="pick-btn" onclick="pickTheme('${t.id}')">Pick</button><button class="skip-btn" onclick="skipTheme('${t.id}')">Skip</button>`}
-    </div>
-  `;
-  }).join('');
+  const patternEl = document.getElementById('patternDiscoveryList');
+  const viralEl = document.getElementById('viralDiscoveryList');
+  const patternThemes = data.themes.filter(t => t.theme_type !== 'viral_moment');
+  const viralThemes = data.themes.filter(t => t.theme_type === 'viral_moment');
+  patternEl.innerHTML = patternThemes.length === 0
+    ? '<p class="empty">No recurring-pattern themes yet &mdash; run patterns.discover.</p>'
+    : patternThemes.map(renderThemeCard).join('');
+  viralEl.innerHTML = viralThemes.length === 0
+    ? '<p class="empty">No viral-moment themes yet &mdash; run patterns.discover viral.</p>'
+    : viralThemes.map(renderThemeCard).join('');
 }
 async function pickTheme(id) { await fetch(`/api/discovery/${id}/pick`, { method: 'POST' }); loadDiscovery(); }
 async function skipTheme(id) { await fetch(`/api/discovery/${id}/skip`, { method: 'POST' }); loadDiscovery(); }
