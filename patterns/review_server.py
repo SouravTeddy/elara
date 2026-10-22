@@ -27,6 +27,7 @@ from db.supabase_client import get_supabase_client
 from patterns.match import compute_match_key
 from patterns.run_synthesis import run_synthesis_for_approved
 from patterns.collect import collect_for_place
+from patterns.discover import load_city_neighborhoods
 
 app = FastAPI()
 supabase = get_supabase_client()
@@ -162,13 +163,39 @@ def skip_theme(theme_id: str):
     return {"ok": True}
 
 
+_neighborhood_name_cache: dict[str, dict[str, str]] = {}
+
+
+def _neighborhood_name(city_id: str, neighborhood_id: str) -> str | None:
+    if city_id not in _neighborhood_name_cache:
+        try:
+            nbs = load_city_neighborhoods(city_id)
+        except FileNotFoundError:
+            nbs = []
+        _neighborhood_name_cache[city_id] = {nb["neighborhood_id"]: nb["neighborhood_name"] for nb in nbs}
+    return _neighborhood_name_cache[city_id].get(neighborhood_id)
+
+
 @app.post("/api/discovery/run-seeder")
 def run_seeder_on_picked():
     """The real Claude+Serper-token-cost step for discovery themes — runs
     the exact same collect_for_place() confirmation search the hand-picked
     PLACES list already uses, just driven by a picked theme's label
     instead. Only runs when you click it, same convention as
-    /api/run-synthesis."""
+    /api/run-synthesis.
+
+    A theme discovered at the NEIGHBORHOOD level only carries the
+    neighborhood as a separate column (theme["neighborhood"]) — the
+    theme_label itself is just the topic ("High rental and property
+    costs"), with no place name in it at all. Passing that label straight
+    into collect_for_place() as-is would search for "High rental and
+    property costs problem" city-wide, silently losing the neighborhood
+    specificity that made the theme worth discovering in the first place
+    (caught before ever actually running it: a city-level discovery entry
+    needs no fix here, but a neighborhood one does). Folding the
+    neighborhood name into the search label — and passing the real
+    neighborhood id through instead of a hardcoded None — fixes both the
+    search scope and the resulting city_patterns row's own metadata."""
     if supabase is None:
         raise HTTPException(500, "No Supabase client configured")
     picked = (
@@ -181,7 +208,10 @@ def run_seeder_on_picked():
     api_key = os.environ["SERPER_API_KEY"]
     log = []
     for theme in picked:
-        entry = collect_for_place(supabase, _claude_client, api_key, theme["city"], None, theme["theme_label"])
+        neighborhood_id = theme.get("neighborhood")
+        neighborhood_name = _neighborhood_name(theme["city"], neighborhood_id) if neighborhood_id else None
+        search_label = f"{theme['theme_label']}, {neighborhood_name}" if neighborhood_name else theme["theme_label"]
+        entry = collect_for_place(supabase, _claude_client, api_key, theme["city"], neighborhood_id, search_label)
         supabase.table("city_discovery_themes").update({
             "status": "seeded", "seeded_pattern_id": entry["pattern_id"], "updated_at": "now()",
         }).eq("id", theme["id"]).execute()

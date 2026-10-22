@@ -149,14 +149,28 @@ def _build_user_prompt(city_name: str, results: list[dict]) -> str:
 
 
 def discover_city(city_name: str, api_key: str) -> list[dict]:
-    """Raw, deduped search results for one city — title/link/snippet/domain,
-    no interpretation yet."""
+    """Raw, deduped search results for one city/place — title/link/snippet/
+    domain, no interpretation yet. Captures date/age_days (same as
+    discover_viral_for_place) but does NOT filter on it — unlike a viral
+    moment, a recurring pattern can legitimately still be true years
+    later, so old evidence isn't wrong to surface. What WAS wrong: never
+    capturing the date at all meant a reviewer had no way to tell a theme
+    was backed by 4-year-old evidence without clicking through to the
+    source themselves — found live (a "High rental costs" theme for HSR
+    Layout turned out to rest on a single old Reddit post, invisible until
+    someone manually checked). This makes staleness visible, the human
+    still decides whether old-but-still-true is fine for that theme."""
     queries = [t.format(city=city_name) for t in DISCOVERY_QUERY_TEMPLATES]
     snippets = run_queries(queries, api_key)
-    return [
-        {"title": s.title, "link": s.link, "snippet": s.snippet, "domain": s.domain, "query": s.query}
-        for s in snippets
-    ]
+    now = datetime.now(timezone.utc)
+    results = []
+    for s in snippets:
+        parsed = parse_result_date(s.date, now=now)
+        entry = {"title": s.title, "link": s.link, "snippet": s.snippet, "domain": s.domain, "query": s.query, "date": s.date}
+        if parsed is not None:
+            entry["age_days"] = (now - parsed).days
+        results.append(entry)
+    return results
 
 
 def cluster_into_themes(city_name: str, results: list[dict], client: anthropic.Anthropic) -> list[dict]:
@@ -272,15 +286,29 @@ def cluster_viral_themes(place_name: str, city_name: str, results: list[dict], c
     return themes
 
 
-def _find_existing_viral_theme(supabase, city_id: str, neighborhood_id: str, match_key: str, new_links: set[str]) -> dict | None:
+def _find_existing_theme(supabase, city_id: str, theme_type: str, match_key: str, new_links: set[str]) -> dict | None:
     """match_key equality catches the common case (Claude phrases the same
     real event the same way run-to-run). But Claude's wording can drift
     slightly between runs ("Hebbal bus gathering video" vs. "Crowd gathers
     around Hebbal bus"), which would otherwise create a duplicate instead
     of refreshing the existing theme — so this falls back to checking
-    whether any SOURCE LINK overlaps with an existing new/picked theme for
-    the same place. URLs are a hard identity signal text-matching can't
-    drift on."""
+    whether any SOURCE LINK overlaps with an existing new/picked theme.
+    URLs are a hard identity signal text-matching can't drift on.
+
+    The link-overlap check is scoped to the whole CITY, not the
+    neighborhood — a real event that isn't anchored to one residential
+    neighborhood (a government building, a city-wide news story) can
+    surface independently from more than one neighborhood's own search
+    batch. Caught live: an AI-generated Vidhana Soudha bomb-hoax video
+    appeared as two separate themes from two different neighborhoods'
+    discovery runs, both citing the exact same YouTube link — a
+    neighborhood-scoped check could never have found the first one while
+    processing the second, since neither neighborhood is actually where
+    the story "belongs". A shared URL is strong enough evidence on its own
+    regardless of which neighborhood's query happened to surface it.
+
+    Shared by both run_viral (theme_type='viral_moment') and
+    run_neighborhood_patterns (theme_type='recurring_pattern')."""
     existing = (
         supabase.table("city_discovery_themes")
         .select("*")
@@ -296,8 +324,7 @@ def _find_existing_viral_theme(supabase, city_id: str, neighborhood_id: str, mat
         supabase.table("city_discovery_themes")
         .select("*")
         .eq("city", city_id)
-        .eq("neighborhood", neighborhood_id)
-        .eq("theme_type", "viral_moment")
+        .eq("theme_type", theme_type)
         .in_("status", ["new", "picked"])
         .execute()
         .data
@@ -307,6 +334,66 @@ def _find_existing_viral_theme(supabase, city_id: str, neighborhood_id: str, mat
         if cand_links & new_links:
             return cand
     return None
+
+
+# Starting scope for the neighborhood-level RECURRING-PATTERN discovery
+# (story mode), mirroring VIRAL_PILOT_NEIGHBORHOODS exactly — same pilot
+# reasoning: test review workload at one neighborhood before widening.
+PATTERN_PILOT_NEIGHBORHOODS = [
+    {"city_id": "bangalore", "city_name": "Bangalore", "neighborhood_id": "hsr_layout", "neighborhood_name": "HSR Layout"},
+]
+
+
+def run_neighborhood_patterns(neighborhoods: list[dict] | None = None):
+    """Neighborhood-scoped version of run() — "what's hot about HSR
+    Layout" instead of "what's Bangalore talking about". Reuses
+    discover_city()/cluster_into_themes() as-is (DISCOVERY_QUERY_TEMPLATES
+    takes a {city} placeholder; passing "<neighborhood>, <city>" instead
+    of just "<city>" scopes it down with no new template list needed) —
+    a picked theme here still goes through the exact same
+    collect_for_place() confirmation step (via "Run Seeder on Picked
+    Themes" in review_server.py) the city-level version already uses."""
+    supabase = get_supabase_client()
+    if supabase is None:
+        print("No Supabase client — check .env", file=sys.stderr)
+        sys.exit(1)
+
+    api_key = os.environ["SERPER_API_KEY"]
+    claude = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+
+    for nb in (neighborhoods or PATTERN_PILOT_NEIGHBORHOODS):
+        city_id, city_name = nb["city_id"], nb["city_name"]
+        neighborhood_id, neighborhood_name = nb["neighborhood_id"], nb["neighborhood_name"]
+        place_label = f"{neighborhood_name}, {city_name}"
+        print(f"\n=== {place_label} (recurring pattern) ===")
+        results = discover_city(place_label, api_key)
+        print(f"Collected {len(results)} unique results")
+        themes = cluster_into_themes(place_label, results, claude)
+        print(f"Clustered into {len(themes)} themes")
+
+        for theme in themes:
+            match_key = compute_match_key(f"{city_id}|{neighborhood_id}", theme["label"])
+            new_links = {s.get("link") for s in theme["source_results"]}
+            existing = _find_existing_theme(supabase, city_id, "recurring_pattern", match_key, new_links)
+            if existing:
+                supabase.table("city_discovery_themes").update({
+                    "theme_summary": theme["summary"],
+                    "source_results": theme["source_results"],
+                    "updated_at": "now()",
+                }).eq("id", existing["id"]).execute()
+                print(f"  - refreshed: {theme['label']}")
+            else:
+                supabase.table("city_discovery_themes").insert({
+                    "city": city_id,
+                    "neighborhood": neighborhood_id,
+                    "theme_label": theme["label"],
+                    "theme_summary": theme["summary"],
+                    "theme_type": "recurring_pattern",
+                    "match_key": match_key,
+                    "source_results": theme["source_results"],
+                    "status": "new",
+                }).execute()
+                print(f"  - new theme: {theme['label']}")
 
 
 def run_viral(neighborhoods: list[dict] | None = None):
@@ -330,7 +417,7 @@ def run_viral(neighborhoods: list[dict] | None = None):
         for theme in themes:
             match_key = compute_match_key(f"{city_id}|{neighborhood_id}", theme["label"])
             new_links = {s.get("link") for s in theme["source_results"]}
-            existing = _find_existing_viral_theme(supabase, city_id, neighborhood_id, match_key, new_links)
+            existing = _find_existing_theme(supabase, city_id, "viral_moment", match_key, new_links)
             if existing:
                 supabase.table("city_discovery_themes").update({
                     "theme_summary": theme["summary"],
@@ -408,5 +495,11 @@ if __name__ == "__main__":
         # = every neighborhood in that city's real gazetteer.
         city_arg = sys.argv[2] if len(sys.argv) > 2 else None
         run_viral(load_city_neighborhoods(city_arg) if city_arg else None)
+    elif len(sys.argv) > 1 and sys.argv[1] == "patterns":
+        # Same shape: `patterns.discover patterns` alone = the pilot
+        # (PATTERN_PILOT_NEIGHBORHOODS, HSR Layout). `... patterns <city_id>`
+        # = every neighborhood in that city.
+        city_arg = sys.argv[2] if len(sys.argv) > 2 else None
+        run_neighborhood_patterns(load_city_neighborhoods(city_arg) if city_arg else None)
     else:
         run()
