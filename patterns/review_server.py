@@ -253,6 +253,10 @@ def index():
   .theme-card { background: #fffdf8; border: 1.5px solid #c9b8a3; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; }
   .theme-card.picked { border-color: #1c5a3d; }
   .theme-city { font-family: monospace; font-size: 10px; text-transform: uppercase; color: #8a6a4e; letter-spacing: 0.05em; }
+  .type-tag { display: inline-block; font-size: 9px; padding: 1px 6px; border-radius: 3px; margin-left: 6px; text-transform: none; letter-spacing: 0; }
+  .type-tag.viral { background: #fdece7; color: #a3341f; }
+  .type-tag.flavor { background: #ece3d6; color: #5c3a20; }
+  .type-tag.pattern { background: #e6f2ea; color: #1c5a3d; }
   .theme-label { font-weight: 600; font-size: 14.5px; color: #5c3a20; margin: 2px 0 6px; }
   .theme-summary { font-size: 12.5px; color: #4a3222; line-height: 1.5; margin-bottom: 8px; }
   .theme-sources { font-size: 10.5px; color: #8a6a4e; margin-bottom: 10px; }
@@ -302,17 +306,26 @@ async function loadDiscovery() {
   const data = await res.json();
   const el = document.getElementById('discoveryList');
   if (data.themes.length === 0) { el.innerHTML = '<p class="empty">No discovery themes yet &mdash; run patterns.discover.</p>'; return; }
-  el.innerHTML = data.themes.map(t => `
+  el.innerHTML = data.themes.map(t => {
+    const place = t.neighborhood ? `${t.neighborhood.replace(/_/g,' ')}, ${t.city}` : t.city;
+    const typeTag = t.theme_type === 'viral_moment' ? '<span class="type-tag viral">viral moment</span>'
+      : t.theme_type === 'local_flavor' ? '<span class="type-tag flavor">local flavor</span>'
+      : '<span class="type-tag pattern">recurring pattern</span>';
+    const sources = (t.source_results||[]).slice(0, 4).map(s =>
+      `<a href="${s.link}" target="_blank">${s.domain}${typeof s.age_days === 'number' ? ` (${s.age_days}d ago)` : ''}</a>`
+    ).join(', ');
+    return `
     <div class="theme-card ${t.status === 'picked' ? 'picked' : ''}">
-      <div class="theme-city">${t.city}</div>
+      <div class="theme-city">${place} ${typeTag}</div>
       <div class="theme-label">${t.theme_label}${t.status === 'picked' ? '<span class="picked-tag">Picked</span>' : ''}</div>
       <div class="theme-summary">${t.theme_summary}</div>
-      <div class="theme-sources">Sources: ${(t.source_results||[]).slice(0, 4).map(s => `<a href="${s.link}" target="_blank">${s.domain}</a>`).join(', ')}</div>
+      <div class="theme-sources">Sources: ${sources}</div>
       ${t.status === 'picked'
         ? `<button class="skip-btn" onclick="skipTheme('${t.id}')">Unpick</button>`
         : `<button class="pick-btn" onclick="pickTheme('${t.id}')">Pick</button><button class="skip-btn" onclick="skipTheme('${t.id}')">Skip</button>`}
     </div>
-  `).join('');
+  `;
+  }).join('');
 }
 async function pickTheme(id) { await fetch(`/api/discovery/${id}/pick`, { method: 'POST' }); loadDiscovery(); }
 async function skipTheme(id) { await fetch(`/api/discovery/${id}/skip`, { method: 'POST' }); loadDiscovery(); }

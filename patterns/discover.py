@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import datetime, timezone
 
 from dotenv import load_dotenv
 
@@ -31,6 +32,7 @@ import anthropic
 
 from patterns.search import run_queries
 from patterns.match import compute_match_key
+from crawler.search import parse_result_date
 from db.supabase_client import get_supabase_client
 
 # Canonical city ids match CITY_ID_FOR_NAME in prototype/index.html.
@@ -57,6 +59,71 @@ DISCOVERY_QUERY_TEMPLATES = [
     "{city} residents complain about",
     "site:reddit.com {city}",
 ]
+
+# Neighborhood-level, not city-level — "what's hot about HSR Layout" is a
+# different question than "what's Bangalore talking about", and verified
+# live that a plain "{place} viral"-style query already surfaces real
+# Instagram Reel and Facebook post links directly in organic results, no
+# site:instagram.com/site:facebook.com targeting needed. The one
+# site:-restricted queries are a deliberate nudge toward Reddit/X
+# specifically, not a full per-platform fan-out.
+#
+# The last two templates don't say "viral" at all, on purpose — searching
+# only for the literal word biases results toward content that LABELS
+# itself viral (trivially gamed by any shop tagging a promo video
+# #viral #reels), not content that's actually spreading. Multiple
+# independent sources converging on the same specific thing is itself
+# real evidence of buzz, with or without anyone using the word — see
+# _VIRAL_SYSTEM_PROMPT.
+VIRAL_QUERY_TEMPLATES = [
+    "{place} viral video",
+    "{place} viral",
+    "{place} goes viral",
+    "{place} internet reacts",
+    "site:reddit.com {place}",
+    "site:x.com {place}",
+    "{place} news",
+    "{place} today",
+]
+
+# Starting scope: one neighborhood, as agreed — same reasoning as the
+# original hand-picked PLACES list in collect.py (review workload needs
+# testing at small scale before expanding to all 396 neighborhoods).
+VIRAL_PILOT_NEIGHBORHOODS = [
+    {"city_id": "bangalore", "city_name": "Bangalore", "neighborhood_id": "hsr_layout", "neighborhood_name": "HSR Layout"},
+]
+
+# A real test run against "viral tea stall in bangalore" turned up results
+# from 2020, 4 years ago, 1 year ago, alongside genuinely current ones —
+# a plain "viral" query pulls in old evergreen "best of" content just as
+# readily as something actually trending right now. Viral-moment discovery
+# is explicitly about current buzz, so unlike the rest of this pipeline
+# (which lets an unparseable date through rather than guess — see
+# collect.py), a result with NO confirmed recent date is excluded here,
+# not let through. Deliberately stricter in this one spot, not a general
+# policy change.
+#
+# Tied directly to the run cadence (2x/week, ~every 3-4 days), not picked
+# independently — the window only needs to cover the gap since the last
+# run. The first real run used 45 days and surfaced a 3-week-old incident
+# as if it were current, exactly the "old news" this constant exists to
+# prevent — it was disconnected from the actual cadence, not just loose.
+VIRAL_MAX_AGE_DAYS = 4
+
+_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def load_city_neighborhoods(city_id: str) -> list[dict]:
+    """Full neighborhood list for one city from city/seed/<city_id>.json
+    (the same real, city-scaled gazetteer the app itself uses — see
+    db/migrations' neighbor expansion), in the shape run_viral expects."""
+    with open(os.path.join(_PROJECT_ROOT, "city", "seed", f"{city_id}.json")) as f:
+        data = json.load(f)
+    return [
+        {"city_id": city_id, "city_name": data["name"], "neighborhood_id": nb["id"], "neighborhood_name": nb["name"]}
+        for nb in data["neighborhoods"]
+    ]
+
 
 _MAX_THEMES = 8
 
@@ -129,6 +196,162 @@ def cluster_into_themes(city_name: str, results: list[dict], client: anthropic.A
     return themes
 
 
+_VIRAL_SYSTEM_PROMPT = """You're helping a human scan whether anything genuinely went viral recently in a specific neighborhood, from a batch of raw search results (news articles, Instagram/Facebook posts, Reddit threads, blogs).
+
+Group these results into a SHORT list of distinct viral moments — each one a specific thing (a shop, a video, an event, a person) that is CURRENTLY generating real buzz, not a generic "best of" or evergreen listicle that just happens to use the word "viral" in its title. For each, write a short label (3-6 words) and a one-paragraph summary a human can read in a few seconds to decide if it's worth featuring.
+
+Hard rules:
+- Only genuinely viral MOMENTS — a specific thing blowing up right now. Reject generic "top 10 places" / "best of" listicle content even if it ranked for a viral-flavored query.
+- The word "viral" does NOT need to appear anywhere in the results for something to count. A single result self-labeling itself #viral is often just a shop's own promotional tag, not evidence anyone is actually talking about it — treat that kind of result with skepticism. Multiple INDEPENDENT results (different domains/sources) converging on the same specific thing within the given window IS real evidence of buzz, even if none of them use the word "viral" at all — that convergence is the actual signal, not the keyword.
+- A genuinely strong single source (e.g. real news coverage of a specific, concrete event) is still worth surfacing on its own — don't require multiple sources to include a theme. Just make sure every theme's summary is honest about how much evidence actually backs it (one source vs. several), never implying more confirmation than what's given.
+- At most {max_themes} themes. Merge near-duplicates covering the same real moment.
+- Every theme must cite which given results it's based on, by their exact index number(s) — never invent a source that wasn't given to you.
+- Skip a result entirely if it doesn't meaningfully fit a real viral moment — don't force it in.
+- Surface whatever is genuinely viral, including crime/conflict content — a human reviews and picks every theme before anything goes further (see review_server.py), so this step's job is recall, not pre-filtering on their behalf.
+
+Return ONLY valid JSON: a list of {{"label": "...", "summary": "...", "source_indices": [1, 2, ...]}}."""
+
+
+def discover_viral_for_place(place_name: str, city_name: str, api_key: str) -> list[dict]:
+    """Raw, deduped, RECENCY-FILTERED search results for one neighborhood.
+    Unlike discover_city, drops anything without a confirmed recent date —
+    see VIRAL_MAX_AGE_DAYS."""
+    # "India" on top of the city name — a generic neighborhood name
+    # (Richmond Town, Langford Town) risks pulling in results about an
+    # identically-named place elsewhere if the city qualifier alone
+    # doesn't dominate the query.
+    queries = [t.format(place=f"{place_name} {city_name} India") for t in VIRAL_QUERY_TEMPLATES]
+    snippets = run_queries(queries, api_key)
+    now = datetime.now(timezone.utc)
+    results = []
+    for s in snippets:
+        parsed = parse_result_date(s.date, now=now)
+        if parsed is None:
+            continue  # no confirmed date — excluded here, deliberately stricter than the rest of the pipeline
+        age_days = (now - parsed).days
+        if age_days > VIRAL_MAX_AGE_DAYS:
+            continue
+        results.append({
+            "title": s.title, "link": s.link, "snippet": s.snippet, "domain": s.domain, "query": s.query,
+            "date": s.date, "age_days": age_days,
+        })
+    return results
+
+
+def cluster_viral_themes(place_name: str, city_name: str, results: list[dict], client: anthropic.Anthropic) -> list[dict]:
+    if not results:
+        return []
+    response = client.messages.create(
+        model="claude-haiku-4-5-20251001",
+        max_tokens=2048,
+        system=_VIRAL_SYSTEM_PROMPT.format(max_themes=_MAX_THEMES),
+        messages=[{"role": "user", "content": _build_user_prompt(f"{place_name}, {city_name}", results)}],
+    )
+    text = response.content[0].text.strip()
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+    try:
+        items = json.loads(text)
+    except json.JSONDecodeError:
+        print(f"[discover] couldn't parse viral themes for {place_name} — skipping", file=sys.stderr)
+        return []
+
+    themes = []
+    for item in items:
+        label = item.get("label")
+        summary = item.get("summary")
+        indices = item.get("source_indices") or []
+        if not label or not summary:
+            continue
+        sources = [results[i - 1] for i in indices if isinstance(i, int) and 1 <= i <= len(results)]
+        if not sources:
+            continue
+        themes.append({"label": label, "summary": summary, "source_results": sources})
+    return themes
+
+
+def _find_existing_viral_theme(supabase, city_id: str, neighborhood_id: str, match_key: str, new_links: set[str]) -> dict | None:
+    """match_key equality catches the common case (Claude phrases the same
+    real event the same way run-to-run). But Claude's wording can drift
+    slightly between runs ("Hebbal bus gathering video" vs. "Crowd gathers
+    around Hebbal bus"), which would otherwise create a duplicate instead
+    of refreshing the existing theme — so this falls back to checking
+    whether any SOURCE LINK overlaps with an existing new/picked theme for
+    the same place. URLs are a hard identity signal text-matching can't
+    drift on."""
+    existing = (
+        supabase.table("city_discovery_themes")
+        .select("*")
+        .eq("match_key", match_key)
+        .limit(1)
+        .execute()
+        .data
+    )
+    if existing:
+        return existing[0]
+
+    candidates = (
+        supabase.table("city_discovery_themes")
+        .select("*")
+        .eq("city", city_id)
+        .eq("neighborhood", neighborhood_id)
+        .eq("theme_type", "viral_moment")
+        .in_("status", ["new", "picked"])
+        .execute()
+        .data
+    )
+    for cand in candidates:
+        cand_links = {s.get("link") for s in (cand.get("source_results") or [])}
+        if cand_links & new_links:
+            return cand
+    return None
+
+
+def run_viral(neighborhoods: list[dict] | None = None):
+    supabase = get_supabase_client()
+    if supabase is None:
+        print("No Supabase client — check .env", file=sys.stderr)
+        sys.exit(1)
+
+    api_key = os.environ["SERPER_API_KEY"]
+    claude = anthropic.Anthropic(api_key=os.environ["ANTHROPIC_API_KEY"])
+
+    for nb in (neighborhoods or VIRAL_PILOT_NEIGHBORHOODS):
+        city_id, city_name = nb["city_id"], nb["city_name"]
+        neighborhood_id, neighborhood_name = nb["neighborhood_id"], nb["neighborhood_name"]
+        print(f"\n=== {neighborhood_name}, {city_name} (viral) ===")
+        results = discover_viral_for_place(neighborhood_name, city_name, api_key)
+        print(f"Collected {len(results)} results within {VIRAL_MAX_AGE_DAYS} days")
+        themes = cluster_viral_themes(neighborhood_name, city_name, results, claude)
+        print(f"Clustered into {len(themes)} viral-moment themes")
+
+        for theme in themes:
+            match_key = compute_match_key(f"{city_id}|{neighborhood_id}", theme["label"])
+            new_links = {s.get("link") for s in theme["source_results"]}
+            existing = _find_existing_viral_theme(supabase, city_id, neighborhood_id, match_key, new_links)
+            if existing:
+                supabase.table("city_discovery_themes").update({
+                    "theme_summary": theme["summary"],
+                    "source_results": theme["source_results"],
+                    "updated_at": "now()",
+                }).eq("id", existing["id"]).execute()
+                print(f"  - refreshed: {theme['label']}")
+            else:
+                supabase.table("city_discovery_themes").insert({
+                    "city": city_id,
+                    "neighborhood": neighborhood_id,
+                    "theme_label": theme["label"],
+                    "theme_summary": theme["summary"],
+                    "theme_type": "viral_moment",
+                    "match_key": match_key,
+                    "source_results": theme["source_results"],
+                    "status": "new",
+                }).execute()
+                print(f"  - new theme: {theme['label']}")
+
+
 def run():
     supabase = get_supabase_client()
     if supabase is None:
@@ -179,4 +402,11 @@ def run():
 
 
 if __name__ == "__main__":
-    run()
+    if len(sys.argv) > 1 and sys.argv[1] == "viral":
+        # `patterns.discover viral` alone = the single-neighborhood pilot
+        # (VIRAL_PILOT_NEIGHBORHOODS). `patterns.discover viral <city_id>`
+        # = every neighborhood in that city's real gazetteer.
+        city_arg = sys.argv[2] if len(sys.argv) > 2 else None
+        run_viral(load_city_neighborhoods(city_arg) if city_arg else None)
+    else:
+        run()
