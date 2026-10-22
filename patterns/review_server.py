@@ -26,6 +26,7 @@ import anthropic
 from db.supabase_client import get_supabase_client
 from patterns.match import compute_match_key
 from patterns.run_synthesis import run_synthesis_for_approved
+from patterns.collect import collect_for_place
 
 app = FastAPI()
 supabase = get_supabase_client()
@@ -131,6 +132,63 @@ def move_snippet(pattern_id: str, body: MoveSnippetRequest):
         return {"ok": True, "destination": "new", "destination_id": new_row.data[0]["id"]}
 
 
+@app.get("/api/discovery")
+def list_discovery_themes():
+    """'new' and 'picked' only — 'skipped'/'seeded' themes are done with,
+    no need to keep re-fetching them on every page load."""
+    if supabase is None:
+        raise HTTPException(500, "No Supabase client configured")
+    res = (
+        supabase.table("city_discovery_themes")
+        .select("*")
+        .in_("status", ["new", "picked"])
+        .order("created_at", desc=True)
+        .execute()
+    )
+    return {"themes": res.data}
+
+
+@app.post("/api/discovery/{theme_id}/pick")
+def pick_theme(theme_id: str):
+    """Free — just marks interest. The actual (costed) search happens
+    only when 'Run Seeder on Picked Themes' is clicked."""
+    supabase.table("city_discovery_themes").update({"status": "picked", "updated_at": "now()"}).eq("id", theme_id).execute()
+    return {"ok": True}
+
+
+@app.post("/api/discovery/{theme_id}/skip")
+def skip_theme(theme_id: str):
+    supabase.table("city_discovery_themes").update({"status": "skipped", "updated_at": "now()"}).eq("id", theme_id).execute()
+    return {"ok": True}
+
+
+@app.post("/api/discovery/run-seeder")
+def run_seeder_on_picked():
+    """The real Claude+Serper-token-cost step for discovery themes — runs
+    the exact same collect_for_place() confirmation search the hand-picked
+    PLACES list already uses, just driven by a picked theme's label
+    instead. Only runs when you click it, same convention as
+    /api/run-synthesis."""
+    if supabase is None:
+        raise HTTPException(500, "No Supabase client configured")
+    picked = (
+        supabase.table("city_discovery_themes")
+        .select("*")
+        .eq("status", "picked")
+        .execute()
+        .data
+    )
+    api_key = os.environ["SERPER_API_KEY"]
+    log = []
+    for theme in picked:
+        entry = collect_for_place(supabase, _claude_client, api_key, theme["city"], None, theme["theme_label"])
+        supabase.table("city_discovery_themes").update({
+            "status": "seeded", "seeded_pattern_id": entry["pattern_id"], "updated_at": "now()",
+        }).eq("id", theme["id"]).execute()
+        log.append(entry)
+    return {"log": log}
+
+
 @app.post("/api/run-synthesis")
 def run_synthesis_endpoint():
     """Triggered by the 'Run Synthesis' button — processes every currently
@@ -191,15 +249,34 @@ def index():
   .howto code {
     background: #ece3d6; padding: 2px 6px; border-radius: 3px; font-family: monospace; font-size: 11.5px;
   }
+  .discovery-section { margin-bottom: 28px; padding-bottom: 20px; border-bottom: 2px solid #c9b8a3; }
+  .theme-card { background: #fffdf8; border: 1.5px solid #c9b8a3; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; }
+  .theme-card.picked { border-color: #1c5a3d; }
+  .theme-city { font-family: monospace; font-size: 10px; text-transform: uppercase; color: #8a6a4e; letter-spacing: 0.05em; }
+  .theme-label { font-weight: 600; font-size: 14.5px; color: #5c3a20; margin: 2px 0 6px; }
+  .theme-summary { font-size: 12.5px; color: #4a3222; line-height: 1.5; margin-bottom: 8px; }
+  .theme-sources { font-size: 10.5px; color: #8a6a4e; margin-bottom: 10px; }
+  .theme-sources a { color: #8a6a4e; }
+  .picked-tag { font-family: monospace; font-size: 10px; color: #1c5a3d; text-transform: uppercase; margin-left: 8px; }
+  .pick-btn { background: #e6f2ea; border: 1.5px solid #1c5a3d; color: #1c5a3d; }
+  .skip-btn { background: #fdeee5; border-color: #c9b8a3; color: #a34a1f; }
 </style></head>
 <body>
 <h1>Pattern review</h1>
-<div class="howto">
-  <div class="step"><b>To get fresh candidates to review</b> (run weekly, not daily):</div>
-  <div class="step">1. Open a terminal, go to <code>/Users/souravbiswas/Downloads/elara</code></div>
-  <div class="step">2. Run: <code>.venv/bin/python3 -m patterns.collect</code></div>
-  <div class="step">3. Come back and reload this page</div>
-  <div class="step">4. After approving/discarding below, click the "Run Synthesis" button at the bottom of this page (writes the final headline/episodes for anything you approved — this is the step that spends Claude tokens, only runs when you click it)</div>
+
+<div class="discovery-section">
+  <h1 style="font-size:16px;">Discovery &mdash; what's being talked about</h1>
+  <div class="howto">
+    <div class="step"><b>To find new candidate themes</b> (run weekly, not daily):</div>
+    <div class="step">1. Open a terminal, go to <code>/Users/souravbiswas/Downloads/elara</code></div>
+    <div class="step">2. Run: <code>.venv/bin/python3 -m patterns.discover</code></div>
+    <div class="step">3. Come back and reload this page</div>
+    <div class="step">4. Pick the themes worth looking into (free, no cost), skip the rest</div>
+    <div class="step">5. Click "Run Seeder on Picked Themes" below &mdash; this is the step that spends Serper+Claude tokens, only runs what you picked</div>
+  </div>
+  <div id="discoveryList" class="empty">Loading...</div>
+  <button class="synth-btn" id="seederBtn" onclick="runSeeder()">Run Seeder on Picked Themes (spends tokens)</button>
+  <div class="synth-log" id="seederLog"></div>
 </div>
 <div class="legend">
   <span class="gloss-tag incident">incident</span> a dated occurrence — real evidence &nbsp;
@@ -219,6 +296,46 @@ def index():
 
 <script>
 function escAttr(s) { return (s||'').replace(/'/g, "&#39;").replace(/"/g, "&quot;"); }
+
+async function loadDiscovery() {
+  const res = await fetch('/api/discovery');
+  const data = await res.json();
+  const el = document.getElementById('discoveryList');
+  if (data.themes.length === 0) { el.innerHTML = '<p class="empty">No discovery themes yet &mdash; run patterns.discover.</p>'; return; }
+  el.innerHTML = data.themes.map(t => `
+    <div class="theme-card ${t.status === 'picked' ? 'picked' : ''}">
+      <div class="theme-city">${t.city}</div>
+      <div class="theme-label">${t.theme_label}${t.status === 'picked' ? '<span class="picked-tag">Picked</span>' : ''}</div>
+      <div class="theme-summary">${t.theme_summary}</div>
+      <div class="theme-sources">Sources: ${(t.source_results||[]).slice(0, 4).map(s => `<a href="${s.link}" target="_blank">${s.domain}</a>`).join(', ')}</div>
+      ${t.status === 'picked'
+        ? `<button class="skip-btn" onclick="skipTheme('${t.id}')">Unpick</button>`
+        : `<button class="pick-btn" onclick="pickTheme('${t.id}')">Pick</button><button class="skip-btn" onclick="skipTheme('${t.id}')">Skip</button>`}
+    </div>
+  `).join('');
+}
+async function pickTheme(id) { await fetch(`/api/discovery/${id}/pick`, { method: 'POST' }); loadDiscovery(); }
+async function skipTheme(id) { await fetch(`/api/discovery/${id}/skip`, { method: 'POST' }); loadDiscovery(); }
+async function runSeeder() {
+  const btn = document.getElementById('seederBtn');
+  const logEl = document.getElementById('seederLog');
+  btn.disabled = true; btn.textContent = 'Running...';
+  logEl.innerHTML = '';
+  try {
+    const res = await fetch('/api/discovery/run-seeder', { method: 'POST' });
+    const data = await res.json();
+    if (data.log.length === 0) {
+      logEl.innerHTML = '<div class="entry">No picked themes to seed.</div>';
+    } else {
+      logEl.innerHTML = data.log.map(e => `<div class="entry ok">${e.place_label}, ${e.city}: ${e.snippet_count} snippets collected &mdash; ${e.action}</div>`).join('');
+    }
+  } catch (err) {
+    logEl.innerHTML = `<div class="entry failed">Request failed: ${err}</div>`;
+  }
+  btn.disabled = false; btn.textContent = 'Run Seeder on Picked Themes (spends tokens)';
+  loadDiscovery();
+  load();
+}
 
 async function load() {
   const res = await fetch('/api/patterns');
@@ -291,6 +408,7 @@ async function runSynthesis() {
   btn.disabled = false; btn.textContent = 'Run Synthesis (approved patterns only — spends Claude tokens)';
   load();
 }
+loadDiscovery();
 load();
 </script>
 </body></html>

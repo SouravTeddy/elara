@@ -48,13 +48,15 @@ def _search_one(query: str, api_key: str) -> list[dict]:
     return response.json().get("organic", [])
 
 
-def collect_snippets(place: str, city: str, api_key: str) -> list[Snippet]:
-    """Runs the full query pool for one place, returns deduped snippets
-    (by link) across all of them, in first-seen order."""
+def run_queries(queries: list[str], api_key: str) -> list[Snippet]:
+    """Runs each given query string as-is (no template substitution — the
+    caller builds the query text), returns deduped snippets (by link)
+    across all of them, in first-seen order. Shared by collect_snippets
+    (place-specific templates) and discover.py (broad per-city queries)
+    so the actual Serper call logic only lives in one place."""
     seen_links: set[str] = set()
     results: list[Snippet] = []
-    for template in QUERY_TEMPLATES:
-        query = template.format(place=place, city=city)
+    for query in queries:
         try:
             raw = _search_one(query, api_key)
         except requests.RequestException:
@@ -73,3 +75,10 @@ def collect_snippets(place: str, city: str, api_key: str) -> list[Snippet]:
                 date=r.get("date"),
             ))
     return results
+
+
+def collect_snippets(place: str, city: str, api_key: str) -> list[Snippet]:
+    """Runs the full query pool for one place, returns deduped snippets
+    (by link) across all of them, in first-seen order."""
+    queries = [t.format(place=place, city=city) for t in QUERY_TEMPLATES]
+    return run_queries(queries, api_key)
