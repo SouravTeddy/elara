@@ -29,6 +29,7 @@ from patterns.run_synthesis import run_synthesis_for_approved
 from patterns.collect import collect_for_place
 from patterns.discover import load_city_neighborhoods
 from patterns.live_viral import load_live_viral_items, find_live_duplicate
+from patterns.news_overlap import find_overlapping_news_events
 
 app = FastAPI()
 supabase = get_supabase_client()
@@ -161,9 +162,28 @@ def list_discovery_themes():
 @app.post("/api/discovery/{theme_id}/pick")
 def pick_theme(theme_id: str):
     """Free — just marks interest. The actual (costed) search happens
-    only when 'Run Seeder on Picked Themes' is clicked."""
+    only when 'Run Seeder on Picked Themes' is clicked.
+
+    Picking itself is the one manual decision in this flow (CONTENT_RULES.md
+    rule 3) — but once a viral moment is picked, any regular-category
+    city_events pin covering the same event is removed automatically, no
+    separate confirmation, since a viral pin always wins for the same story.
+    """
+    theme = supabase.table("city_discovery_themes").select("*").eq("id", theme_id).limit(1).execute().data
+    if not theme:
+        raise HTTPException(404, "Theme not found")
+    theme = theme[0]
     supabase.table("city_discovery_themes").update({"status": "picked", "updated_at": "now()"}).eq("id", theme_id).execute()
-    return {"ok": True}
+
+    removed_news_pins = []
+    if theme["theme_type"] == "viral_moment":
+        source_links = {s.get("link") for s in (theme.get("source_results") or []) if s.get("link")}
+        overlaps = find_overlapping_news_events(supabase, theme["city"], theme.get("neighborhood"), theme["theme_label"], source_links)
+        for row in overlaps:
+            supabase.table("city_events").delete().eq("id", row["id"]).execute()
+            removed_news_pins.append({"id": row["id"], "headline": row.get("headline")})
+
+    return {"ok": True, "removed_news_pins": removed_news_pins}
 
 
 @app.post("/api/discovery/{theme_id}/skip")
@@ -401,7 +421,15 @@ async function loadDiscovery() {
     ? '<p class="empty">No viral-moment themes yet &mdash; run patterns.discover viral.</p>'
     : viralThemes.map(renderThemeCard).join('');
 }
-async function pickTheme(id) { await fetch(`/api/discovery/${id}/pick`, { method: 'POST' }); loadDiscovery(); }
+async function pickTheme(id) {
+  const res = await fetch(`/api/discovery/${id}/pick`, { method: 'POST' });
+  const data = await res.json();
+  if (data.removed_news_pins && data.removed_news_pins.length > 0) {
+    const names = data.removed_news_pins.map(p => `"${p.headline}"`).join(', ');
+    alert(`Picked. Removed ${data.removed_news_pins.length} live news pin(s) covering the same event: ${names}`);
+  }
+  loadDiscovery();
+}
 async function skipTheme(id) { await fetch(`/api/discovery/${id}/skip`, { method: 'POST' }); loadDiscovery(); }
 async function runSeeder() {
   const btn = document.getElementById('seederBtn');
