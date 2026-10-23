@@ -301,10 +301,27 @@ def run_seeder_on_picked():
                     combined_extra.append(s)
                     seen_links.add(s["link"])
 
-        entry = collect_for_place(
-            supabase, _claude_client, api_key, primary["city"], neighborhood_id, search_label,
-            extra_source_results=combined_extra,
-        )
+        # One group's failure (a Serper/Claude timeout, confirmed to
+        # actually happen at real batch scale — 93 picks, one
+        # httpcore.ReadTimeout killed the whole request and left 54
+        # already-picked themes permanently stuck at status='picked' with
+        # the other ~39 groups silently never attempted) must not abort
+        # every group after it. Each group gets its own try/except so a
+        # transient failure costs one group, not the whole batch — logged
+        # as a failed entry (never silently dropped) and left at
+        # status='picked' so it's picked up again on the next seeder run,
+        # same recovery path as simply re-clicking the button.
+        try:
+            entry = collect_for_place(
+                supabase, _claude_client, api_key, primary["city"], neighborhood_id, search_label,
+                extra_source_results=combined_extra,
+            )
+        except Exception as e:
+            log.append({
+                "place_label": search_label, "city": primary["city"],
+                "action": "failed", "error": f"{type(e).__name__}: {e}",
+            })
+            continue
         if others:
             entry["merged_with"] = [o["theme_label"] for o in others]
 
@@ -520,7 +537,10 @@ async function runSeeder() {
     if (data.log.length === 0) {
       logEl.innerHTML = '<div class="entry">No picked themes to seed.</div>';
     } else {
-      logEl.innerHTML = data.log.map(e => `<div class="entry ok">${e.place_label}, ${e.city}: ${e.snippet_count} snippets collected &mdash; ${e.action}</div>`).join('');
+      logEl.innerHTML = data.log.map(e => e.action === 'failed'
+        ? `<div class="entry failed">${e.place_label}, ${e.city}: FAILED &mdash; ${e.error} (still picked, will retry next run)</div>`
+        : `<div class="entry ok">${e.place_label}, ${e.city}: ${e.snippet_count} snippets collected &mdash; ${e.action}</div>`
+      ).join('');
     }
   } catch (err) {
     logEl.innerHTML = `<div class="entry failed">Request failed: ${err}</div>`;
