@@ -6,24 +6,30 @@ import requests
 
 _SEARCH_URL = "https://google.serper.dev/search"
 
-# Fixed pool, always run in full — not adaptive. Tested directly (see
-# scratch/stress_test_query_yield.py) against 3 real places: unique results
-# kept growing meaningfully through all 10 queries (e.g. Andheri Subway went
-# 35 -> 57 between query 5 and 10), so there's no reliable "diminishing
-# returns" point to stop early at. Cost stays cheap either way
-# (~$0.01/place), so running the full pool is the honest choice, not a
-# guessed shortcut.
+# Originally 10 templates, run in full regardless of result-count
+# diminishing returns (see scratch/stress_test_query_yield.py — unique
+# RESULT count kept growing through all 10 for 3 test places). That
+# measured the wrong thing: result count, not whether those results were
+# ever going to be useful evidence. Real gloss-tag data from a 94-pattern,
+# 4,975-snippet Bangalore run told a different story — three templates
+# were consistently low-yield (checked per-pattern, not just pooled, to
+# rule out a few outliers dragging the average down):
+#   "why does {place}"        0.28 mean useful-rate across 87 patterns
+#   "{place} {city} report"   0.22 mean useful-rate across 50 patterns
+#   "{place} latest"          0.24 mean useful-rate across 38 patterns
+# vs. "site:reddit.com {place} {city}" at 0.63 (the clear best performer)
+# and "{place} problem" at 0.49. Dropping the three weakest cuts glossed
+# snippet volume ~20% (1,000 of 4,975 in that run) without reducing
+# geographic coverage — every place still gets searched, just with 7
+# angles instead of 10 instead of the 3 proven weakest, not fewer places.
 QUERY_TEMPLATES = [
     "{place} problem",
     "{place} complaint",
-    "why does {place}",
     "site:reddit.com {place} {city}",
     "{place} {city} always",
     "{place} news",
     "{place} issue",
     "{place} residents",
-    "{place} latest",
-    "{place} {city} report",
 ]
 
 
