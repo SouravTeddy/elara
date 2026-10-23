@@ -1764,6 +1764,43 @@
   }
   .wn-stat-pill.wn-highlight { background: var(--ink-strong); color: #fffdf8; border-color: var(--pin-ink); }
 
+  /* viral-mode art: the pin plus a flame badge popping in beside it —
+     same pop-in language as the upvote/share badges, just reframed */
+  .wn-art-viral { display: flex; align-items: center; gap: 14px; }
+  .wn-art-viral .wn-art-pin { opacity: 1; transform: none; animation: none; } /* parent slide still drives its own pop-in below */
+  .wn-slide.wn-revealed .wn-art-viral .wn-art-pin { animation: wnPinPopIn 0.55s cubic-bezier(.32,1.6,.5,1) both, wnPinBreathe 3.2s ease-in-out 0.6s infinite; }
+  .wn-flame-badge {
+    width: 46px; height: 46px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    background: #fdeee5; border: 1.5px solid #c75b2e; font-size: 22px; line-height: 1;
+    box-shadow: 0 6px 16px rgba(40,25,10,0.3); opacity: 0; transform: scale(0.4);
+  }
+  .wn-slide.wn-revealed .wn-flame-badge { animation: wnPinPopIn 0.5s cubic-bezier(.32,1.6,.5,1) 0.25s both; }
+
+  /* swipe-mode art: a stack of cards with the front one peeling off,
+     auto-looping the same way the two-tap demo does */
+  .wn-swipe-stack { position: relative; width: 150px; height: 108px; }
+  .wn-swipe-card {
+    position: absolute; inset: 0; background: #fffdf8; border: 1.3px solid var(--pin-ink);
+    border-radius: 10px; box-shadow: 0 6px 14px rgba(40,25,10,0.18);
+  }
+  .wn-swipe-card-back2 { transform: translate(8px, 10px) scale(0.94); opacity: 0.6; }
+  .wn-swipe-card-back1 { transform: translate(4px, 5px) scale(0.97); opacity: 0.85; }
+  .wn-swipe-card-front { display: flex; align-items: center; justify-content: center; animation: wnSwipeFront 3.6s cubic-bezier(.4,0,.2,1) infinite; }
+  .wn-swipe-arrows { display: flex; gap: 10px; color: var(--ink-strong); }
+  .wn-swipe-arrows svg { width: 22px; height: 22px; animation: wnSwipeArrow 1.6s ease-in-out infinite; }
+  .wn-swipe-arrows svg:last-child { animation-delay: 0.3s; }
+  @keyframes wnSwipeFront {
+    0%, 18% { transform: translateX(0) rotate(0deg); opacity: 1; }
+    40% { transform: translateX(-70px) rotate(-10deg); opacity: 0; }
+    41% { transform: translateX(70px) rotate(10deg); opacity: 0; }
+    60%, 100% { transform: translateX(0) rotate(0deg); opacity: 1; }
+  }
+  @keyframes wnSwipeArrow { 0%, 100% { opacity: 0.4; } 50% { opacity: 1; } }
+  @media (prefers-reduced-motion: reduce) {
+    .wn-swipe-card-front { animation: none; }
+    .wn-swipe-arrows svg { animation: none; }
+  }
+
   .wn-dots-row { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 14px 0 8px; flex: none; }
   .wn-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--aged); transition: background 0.2s ease, transform 0.2s ease; }
   .wn-dot.wn-on { background: var(--ink-strong); transform: scale(1.3); }
@@ -2063,17 +2100,6 @@
   <div class="wn-track" id="wnTrack">
 
     <div class="wn-slide">
-      <div class="wn-slide-art">
-        <div class="wn-art-pin">
-          <svg viewBox="0 0 48 48"><g transform="translate(4.8,5.1) scale(0.8)"><path class="wn-outline" d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/></g></svg>
-        </div>
-      </div>
-      <div class="wn-eyebrow">New on the map</div>
-      <div class="wn-title">Introducing Events That Spark Gossip</div>
-      <div class="wn-body">Some things keep happening in your city &mdash; the same flood, the same jam, the same lake that won't stay clean. We started tracking them.</div>
-    </div>
-
-    <div class="wn-slide">
       <div class="wn-slide-art wn-tall">
         <div class="wn-demo-map">
           <div class="wn-demo-pin">
@@ -2092,21 +2118,23 @@
           </div>
         </div>
       </div>
-      <div class="wn-eyebrow">Two taps, one story</div>
-      <div class="wn-title">Tap once for the headline, tap again for the full story</div>
-      <div class="wn-body">First tap shows you what it's about. Tap once more and the whole thing opens up &mdash; it stays open until you're done, not a quick flash like a regular pin.</div>
+      <div class="wn-eyebrow">New on the map</div>
+      <div class="wn-title">Known Issues &mdash; the stories that keep happening</div>
+      <div class="wn-body">The same flood, the same jam, the same lake that won't stay clean. Tap to see the whole story.</div>
     </div>
 
     <div class="wn-slide">
       <div class="wn-slide-art">
-        <div class="wn-art-badges">
-          <div class="wn-art-badge wn-upvote"><div class="wn-pts">+5</div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11v10M2 13v6a2 2 0 0 0 2 2h12.3a2 2 0 0 0 2-1.6l1.4-7A2 2 0 0 0 17.7 10H13V5a2 2 0 0 0-2-2L7 11"/></svg></div>
-          <div class="wn-art-badge wn-share"><div class="wn-pts">+10</div><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.6" y1="10.5" x2="15.4" y2="6.5"/><line x1="8.6" y1="13.5" x2="15.4" y2="17.5"/></svg></div>
+        <div class="wn-art-viral">
+          <div class="wn-art-pin">
+            <svg viewBox="0 0 48 48"><g transform="translate(4.8,5.1) scale(0.8)"><path class="wn-outline" d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/></g></svg>
+          </div>
+          <div class="wn-flame-badge">🔥</div>
         </div>
       </div>
-      <div class="wn-eyebrow">Relate to it? React.</div>
-      <div class="wn-title">Upvote it, share it, earn points either way</div>
-      <div class="wn-body">Sound familiar? Upvote it. Know someone who needs to see it? Share it. Both count toward unlocking new cities.</div>
+      <div class="wn-eyebrow">Also new</div>
+      <div class="wn-title">Viral moments, as they happen</div>
+      <div class="wn-body">What's blowing up near you right now &mdash; not an old story, a live one.</div>
     </div>
 
     <div class="wn-slide">
@@ -2125,9 +2153,27 @@
           </div>
         </div>
       </div>
-      <div class="wn-eyebrow">You're not the only one</div>
-      <div class="wn-title">See how many people are reacting to it</div>
-      <div class="wn-body">Every Known Issue shows real people upvoting and sharing it &mdash; so you can see at a glance how many others are dealing with the exact same thing.</div>
+      <div class="wn-eyebrow">Relate to it?</div>
+      <div class="wn-title">Upvote it</div>
+      <div class="wn-body">Tap once. Watch the count grow &mdash; see how many others feel the same.</div>
+    </div>
+
+    <div class="wn-slide">
+      <div class="wn-slide-art">
+        <div class="wn-swipe-stack">
+          <div class="wn-swipe-card wn-swipe-card-back2"></div>
+          <div class="wn-swipe-card wn-swipe-card-back1"></div>
+          <div class="wn-swipe-card wn-swipe-card-front">
+            <div class="wn-swipe-arrows">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="wn-eyebrow">Keep going</div>
+      <div class="wn-title">Swipe for the next story</div>
+      <div class="wn-body">Left or right &mdash; more stories nearby, one swipe away.</div>
     </div>
 
   </div>
