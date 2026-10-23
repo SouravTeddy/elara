@@ -36,10 +36,20 @@ def find_live_duplicate(theme_label: str, neighborhood_name: str | None, source_
     human decides skip/merge, so this favors catching likely matches
     over being exact: link overlap first (strongest signal, ignores
     neighborhood in case a theme got re-scoped), then a loose word-overlap
-    match on the label gated by same neighborhood."""
+    match on the label gated by same neighborhood.
+
+    Link matches also require a minimal word-overlap floor (CONTENT_RULES.md
+    #6) — found live against a real multi-neighborhood batch: a general
+    multi-topic source cited by two genuinely unrelated stories produces a
+    link match with near-zero actual topic overlap otherwise."""
     theme_words = set(normalize_place_label(theme_label).split())
+    word_floor = 0.2
     for live in live_items:
-        if source_links and live["links"] and source_links & set(live["links"]):
+        if not (source_links and live["links"] and source_links & set(live["links"])):
+            continue
+        live_words = set(normalize_place_label(live["headline"]).split())
+        ratio = len(theme_words & live_words) / len(theme_words | live_words) if (theme_words or live_words) else 0
+        if ratio >= word_floor:
             return live["headline"]
     if not neighborhood_name:
         return None

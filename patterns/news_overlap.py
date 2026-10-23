@@ -10,6 +10,14 @@ from crawler.dedupe import canonical_url
 from patterns.match import normalize_place_label
 
 _WORD_OVERLAP_THRESHOLD = 0.5
+# Lower bar than _WORD_OVERLAP_THRESHOLD — only guarding against the
+# multi-topic-source false positive found in CONTENT_RULES.md #6, not
+# meant to be a second real match condition. A city_events row's
+# source_url is one specific article, not a broad discussion thread, so
+# this is lower-risk than the other three link-overlap checks to begin
+# with, but kept here anyway for consistency now that the failure mode
+# is known.
+_LINK_MATCH_WORD_FLOOR = 0.2
 
 
 def find_overlapping_news_events(supabase, city: str, neighborhood_id: str | None, theme_label: str, source_links: set[str]) -> list[dict]:
@@ -24,7 +32,10 @@ def find_overlapping_news_events(supabase, city: str, neighborhood_id: str | Non
     for row in rows:
         source_url = row.get("source_url")
         if source_url and canonical_url(source_url) in canon_links:
-            matches.append(row)
+            row_words = set(normalize_place_label(row.get("headline", "")).split())
+            ratio = len(theme_words & row_words) / len(theme_words | row_words) if (theme_words or row_words) else 0
+            if ratio >= _LINK_MATCH_WORD_FLOOR:
+                matches.append(row)
             continue
         # Same-neighborhood headline word-overlap fallback — different
         # outlets covering the same incident rarely share a source_url,

@@ -24,7 +24,7 @@ from pydantic import BaseModel
 import anthropic
 
 from db.supabase_client import get_supabase_client
-from patterns.match import compute_match_key, group_duplicate_themes, find_cross_type_duplicate
+from patterns.match import compute_match_key, group_duplicate_themes, find_cross_type_duplicate, find_live_pattern_duplicate
 from patterns.run_synthesis import run_synthesis_for_approved
 from patterns.collect import collect_for_place
 from patterns.discover import load_city_neighborhoods
@@ -152,11 +152,24 @@ def list_discovery_themes():
     live_viral = load_live_viral_items()
     patterns_batch = [t for t in themes if t["theme_type"] != "viral_moment"]
     viral_batch = [t for t in themes if t["theme_type"] == "viral_moment"]
+    cities = {t["city"] for t in themes if t["theme_type"] != "viral_moment"}
+    city_patterns_rows = []
+    for city in cities:
+        city_patterns_rows += supabase.table("city_patterns").select("*").eq("city", city).execute().data
     for t in themes:
         if t["theme_type"] == "viral_moment":
             neighborhood_name = _neighborhood_name(t["city"], t["neighborhood"]) if t.get("neighborhood") else None
             source_links = {s.get("link") for s in (t.get("source_results") or []) if s.get("link")}
             t["possible_duplicate"] = find_live_duplicate(t["theme_label"], neighborhood_name, source_links, live_viral)
+        else:
+            # Rule 6 (CONTENT_RULES.md): a later discovery run can reword a
+            # theme enough that neither _find_existing_theme's exact match
+            # nor its fuzzy fallback (which excludes 'seeded' rows) catches
+            # that it's already a live city_patterns row — picking this
+            # would create a second row for the same real story instead of
+            # updating the live one's evidence.
+            live_match = find_live_pattern_duplicate(t, city_patterns_rows)
+            t["live_pattern_duplicate"] = live_match["place_label"] if live_match else None
         # Cross-type check (CONTENT_RULES.md #5): a story discovery
         # surfaced on both sides — once because it recurs, once because
         # a clip of it went viral — with nothing catching the overlap
@@ -382,6 +395,7 @@ def index():
   .picked-tag { font-family: monospace; font-size: 10px; color: #1c5a3d; text-transform: uppercase; margin-left: 8px; }
   .dupe-flag { font-size: 11px; font-weight: 700; color: #9a3b12; background: #fbe8d9; border: 1px solid #e8b88a; border-radius: 4px; padding: 4px 7px; margin: 6px 0; }
   .dupe-flag.cross-type { color: #7a2d8a; background: #f1e3f7; border-color: #cda3dd; }
+  .dupe-flag.live-pattern { color: #1c5a3d; background: #e6f2ea; border-color: #a9d4bb; }
   .pick-btn { background: #e6f2ea; border: 1.5px solid #1c5a3d; color: #1c5a3d; }
   .skip-btn { background: #fdeee5; border-color: #c9b8a3; color: #a34a1f; }
 </style></head>
@@ -452,12 +466,16 @@ function renderThemeCard(t) {
   const crossTypeFlag = t.cross_type_duplicate
     ? `<div class="dupe-flag cross-type">⚠ Also surfaced as ${t.theme_type === 'viral_moment' ? 'a recurring pattern' : 'a viral moment'}: "${t.cross_type_duplicate}"</div>`
     : '';
+  const liveFlag = t.live_pattern_duplicate
+    ? `<div class="dupe-flag live-pattern">⚠ Looks like new evidence for the live pattern: "${t.live_pattern_duplicate}" — re-seed that one instead of picking this as new</div>`
+    : '';
   return `
   <div class="theme-card ${t.status === 'picked' ? 'picked' : ''}">
     <div class="theme-city">${place} ${typeTag}</div>
     <div class="theme-label">${t.theme_label}${t.status === 'picked' ? '<span class="picked-tag">Picked</span>' : ''}</div>
     ${dupeFlag}
     ${crossTypeFlag}
+    ${liveFlag}
     <div class="source-count">${sourceList.length} source${sourceList.length === 1 ? '' : 's'}</div>
     <div class="theme-sources">${sourceRows}</div>
     ${t.status === 'picked'

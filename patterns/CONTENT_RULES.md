@@ -97,3 +97,40 @@ going viral are a realistic way for this to happen, not a hypothetical.
   confirmed it catches a shared-link case, a reworded-but-same-story case
   (word overlap only, no shared link), and correctly returns no match for a
   genuinely unrelated story in the same neighborhood.
+
+## 6. A later discovery run can "rediscover" an already-live pattern under a new name
+
+`_find_existing_theme`'s exact `match_key` check has no status filter (so
+it *can* find an already-`seeded` theme), but when it does, the update only
+touches that `city_discovery_themes` row's own fields — it never reaches the
+live `city_patterns` row, and the row's `status` stays `'seeded'`, invisible
+to the review page forever. Worse: `_find_existing_theme`'s fuzzy fallback
+explicitly excludes `'seeded'` rows, so a theme reworded between discovery
+runs (confirmed to happen) skips both checks entirely and can seed as a
+**second, separate `city_patterns` row for the same real story** — `find_
+existing_pattern`'s own dedup at seed time is also label-based, so it can't
+catch this either once the wording has drifted.
+
+- `patterns/match.py`'s `find_live_pattern_duplicate(theme, city_patterns_rows)`
+  checks a recurring_pattern theme against every existing `city_patterns`
+  row (any status) for the same city+neighborhood — link-overlap first,
+  then word-overlap ≥0.5 on `place_label` with the `, <neighborhood>` suffix
+  stripped (confirmed necessary: the real HSR garbage case scored 0.44 with
+  the suffix included, 0.57 without — the suffix alone was enough to drop it
+  under threshold). Wired into `/api/discovery`, flags `⚠ Looks like new
+  evidence for the live pattern: "..." — re-seed that one instead of picking
+  this as new`. Advisory only, same as every other rule here.
+- **A link-overlap floor was added here that rules 2/3/5 don't have**, found
+  by testing this rule against the real Bangalore batch, not synthetic data:
+  a general multi-topic Reddit thread ("demographic change in HSR") was
+  cited by both an existing rental-cost pattern and a genuinely unrelated
+  new "Pollution and noise concerns" theme. Word overlap was only 0.125 (one
+  shared word, "and") but pure link-overlap treated it as a hard match
+  anyway, and produced two more false positives from the same thread before
+  the fix. A single Instagram clip or one-topic article really is a reliable
+  identity signal; a long multi-topic forum thread is not — link matches now
+  also require ≥0.2 word overlap on top. Rules 2/3/5 share the same
+  underlying assumption (pure link-overlap = hard identity) and have not
+  been re-audited against this specific failure mode yet — worth doing
+  before trusting them against a large multi-neighborhood batch the way
+  this rule just was.

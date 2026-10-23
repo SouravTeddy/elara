@@ -73,6 +73,62 @@ def group_duplicate_themes(themes: list[dict], threshold: float = 0.5) -> list[l
     return groups
 
 
+def find_live_pattern_duplicate(theme: dict, city_patterns_rows: list[dict], threshold: float = 0.5) -> dict | None:
+    """Checks a recurring_pattern discovery theme against already-seeded
+    city_patterns rows (any status — pending/approved/discarded all count,
+    the question is just "does this real place already have a row", not
+    "was it approved yet") for the same city+neighborhood.
+
+    This exists because find_existing_pattern's own match_key check (run
+    at SEED time, not discovery time) only catches an EXACT label match —
+    and _find_existing_theme's own fuzzy fallback explicitly excludes
+    'seeded' discovery themes, so a theme reworded between discovery runs
+    (verified to happen — "Garbage dumping and waste management issues" vs
+    "Garbage and waste management failures" scored 0.57 overlap) sails
+    straight past both checks and creates a second city_patterns row for
+    the same real story instead of updating the live one's raw_snippets.
+
+    Same link-overlap-first-then-word-overlap heuristic as the other
+    advisory checks (rules 2/3/5) — WITH one addition those don't have: a
+    link match also needs a minimal word-overlap floor (word_floor) before
+    it's trusted. Found live against the real Bangalore batch: a general
+    multi-topic Reddit thread ("demographic change in HSR") got cited by
+    both an existing rental-cost pattern AND a newly-discovered, genuinely
+    unrelated "Pollution and noise concerns" theme — word overlap was only
+    0.125 (just the word "and"), but pure link-overlap treated it as a
+    hard match anyway. A single Instagram clip or one-topic news article
+    really is a reliable identity signal; a long multi-topic forum thread
+    is not. Advisory only either way — the human decides whether to
+    re-seed the existing pattern or treat this as genuinely new, never
+    auto-merged."""
+    theme_links = {s.get("link") for s in (theme.get("source_results") or []) if s.get("link")}
+    theme_words = set(normalize_place_label(theme["theme_label"]).split())
+    word_floor = 0.2
+    for row in city_patterns_rows:
+        if row["city"] != theme["city"] or row.get("neighborhood") != theme.get("neighborhood"):
+            continue
+        row_links = {s.get("link") for s in (row.get("raw_snippets") or []) if s.get("link")}
+        row_label_words = set(normalize_place_label(row["place_label"].split(",")[0]).split())
+        link_overlap_ratio = (
+            len(theme_words & row_label_words) / len(theme_words | row_label_words)
+            if (theme_words or row_label_words) else 0
+        )
+        if theme_links and row_links and (theme_links & row_links) and link_overlap_ratio >= word_floor:
+            return row
+        # place_label for a theme-seeded pattern is "<topic>, <neighborhood
+        # name>" (see review_server.py's run_seeder_on_picked) — the
+        # neighborhood half is redundant once city+neighborhood already
+        # matched above, and only dilutes the Jaccard score (confirmed:
+        # the real HSR garbage case scored 0.44, under threshold, WITH the
+        # suffix included vs 0.57 without it). A landmark-seeded pattern's
+        # place_label ("Agara Lake") has no comma, so this is a no-op there.
+        if not theme_words or not row_label_words:
+            continue
+        if link_overlap_ratio >= threshold:
+            return row
+    return None
+
+
 def find_cross_type_duplicate(theme: dict, other_type_themes: list[dict], threshold: float = 0.5) -> dict | None:
     """Checks one discovery theme against themes of the OTHER theme_type
     (recurring_pattern vs viral_moment) for the same city+neighborhood —
@@ -82,20 +138,25 @@ def find_cross_type_duplicate(theme: dict, other_type_themes: list[dict], thresh
     one specific clip from an ongoing civic issue going viral) had nothing
     catching the overlap. Same link-overlap-first-then-word-overlap
     heuristic and 0.5 threshold as live_viral.py/news_overlap.py, for
-    consistency. Advisory only — returns the matching theme dict (caller
-    decides what to do), never merges or blocks anything itself."""
+    consistency. A link match also needs a minimal word-overlap floor
+    (CONTENT_RULES.md #6) — found live against the real Bangalore batch: a
+    general multi-topic source cited by two genuinely unrelated stories
+    produces a link match with near-zero actual topic overlap otherwise.
+    Advisory only — returns the matching theme dict (caller decides what
+    to do), never merges or blocks anything itself."""
+    word_floor = 0.2
     theme_links = {s.get("link") for s in (theme.get("source_results") or []) if s.get("link")}
     theme_words = set(normalize_place_label(theme["theme_label"]).split())
     for other in other_type_themes:
         if other["city"] != theme["city"] or other.get("neighborhood") != theme.get("neighborhood"):
             continue
         other_links = {s.get("link") for s in (other.get("source_results") or []) if s.get("link")}
-        if theme_links and other_links and theme_links & other_links:
-            return other
         other_words = set(normalize_place_label(other["theme_label"]).split())
+        overlap = len(theme_words & other_words) / len(theme_words | other_words) if (theme_words or other_words) else 0
+        if theme_links and other_links and (theme_links & other_links) and overlap >= word_floor:
+            return other
         if not theme_words or not other_words:
             continue
-        overlap = len(theme_words & other_words) / len(theme_words | other_words)
         if overlap >= threshold:
             return other
     return None
