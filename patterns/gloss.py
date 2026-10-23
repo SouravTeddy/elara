@@ -59,6 +59,10 @@ def generate_glosses(place_label: str, city: str, snippets: list[dict], client: 
         system=_SYSTEM_PROMPT,
         messages=[{"role": "user", "content": _build_user_prompt(place_label, city, snippets)}],
     )
+    print(
+        f"[gloss-usage] {place_label!r}: input={response.usage.input_tokens} output={response.usage.output_tokens}",
+        file=__import__("sys").stderr,
+    )
     text = response.content[0].text.strip()
     if text.startswith("```"):
         text = text.split("```")[1]

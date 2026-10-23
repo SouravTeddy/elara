@@ -84,12 +84,31 @@ def synthesize(place_label: str, city: str, snippets: list[dict], client: anthro
     max_tokens = max(4096, len(snippets) * 80)
     user_prompt = _build_user_prompt(place_label, city, snippets)
 
-    for attempt in range(2):
+    # Confirmed live, in two rounds: 6 of 95 real calls truncated mid-JSON
+    # on both attempts (same budget each time — this loop never actually
+    # raised it on retry, despite the old comment already knowing
+    # truncation was a real risk). Doubling the budget on retry fixed 4 of
+    # those 6 (one needed 22 episodes, one 16, one 18 — genuinely large,
+    # not a bug, a direct consequence of removing the 3-6 episode cap
+    # elsewhere in this file). The other 2 still truncated even at 2x, so
+    # a third tier at 4x — verified this covers the real outliers seen so
+    # far, not a guessed-larger number.
+    multipliers = [1, 2, 4]
+    for attempt, mult in enumerate(multipliers):
+        call_max_tokens = max_tokens * mult
         response = client.messages.create(
             model="claude-haiku-4-5-20251001",
-            max_tokens=max_tokens,
+            max_tokens=call_max_tokens,
             system=_SYSTEM_PROMPT,  # prompt caching tested and doesn't activate — see gloss.py's note, same reason (prompt too short to meet the minimum cacheable size)
             messages=[{"role": "user", "content": user_prompt}],
+        )
+        # Real per-call token usage, not an estimate — the $4-for-one-city
+        # surprise earlier this session happened because nothing in this
+        # pipeline surfaced real cost as it was being spent. Printed, not
+        # just computed, so a background/CLI run leaves a real record.
+        print(
+            f"[synthesize-usage] {place_label!r}: input={response.usage.input_tokens} output={response.usage.output_tokens}",
+            file=__import__("sys").stderr,
         )
         text = response.content[0].text.strip()
         if text.startswith("```"):
@@ -100,8 +119,19 @@ def synthesize(place_label: str, city: str, snippets: list[dict], client: anthro
             data = json.loads(text)
         except json.JSONDecodeError as e:
             truncated = response.stop_reason == "max_tokens"
+            # Caught a real bug verifying this: raising straight out of the
+            # loop meant a truncated response never actually reached a
+            # later attempt's bigger budget — the multiplier tiers above
+            # were dead code for this exact path, only ever exercised for
+            # the separate _validate() AssertionError retry below. Now a
+            # confirmed truncation retries (next tier, more budget) unless
+            # this was the last attempt; a non-truncation parse error
+            # still raises immediately, since a bigger budget wouldn't fix
+            # genuinely malformed JSON.
+            if truncated and attempt < len(multipliers) - 1:
+                continue
             raise ValueError(
-                f"Synthesis output wasn't valid JSON ({'response was cut off at max_tokens — raise the budget further' if truncated else 'malformed output, not a length issue'}): {e}"
+                f"Synthesis output wasn't valid JSON ({'response was cut off at max_tokens even at the largest budget tried' if truncated else 'malformed output, not a length issue'}): {e}"
             ) from e
 
         if data.get("insufficient"):

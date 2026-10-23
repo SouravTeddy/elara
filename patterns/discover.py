@@ -185,6 +185,7 @@ def cluster_into_themes(city_name: str, results: list[dict], client: anthropic.A
         system=_SYSTEM_PROMPT.format(max_themes=_MAX_THEMES),
         messages=[{"role": "user", "content": _build_user_prompt(city_name, results)}],
     )
+    print(f"[cluster-usage] {city_name!r}: input={response.usage.input_tokens} output={response.usage.output_tokens}", file=sys.stderr)
     text = response.content[0].text.strip()
     if text.startswith("```"):
         text = text.split("```")[1]
@@ -261,6 +262,7 @@ def cluster_viral_themes(place_name: str, city_name: str, results: list[dict], c
         system=_VIRAL_SYSTEM_PROMPT.format(max_themes=_MAX_THEMES),
         messages=[{"role": "user", "content": _build_user_prompt(f"{place_name}, {city_name}", results)}],
     )
+    print(f"[cluster-usage] {place_name!r}, {city_name!r}: input={response.usage.input_tokens} output={response.usage.output_tokens}", file=sys.stderr)
     text = response.content[0].text.strip()
     if text.startswith("```"):
         text = text.split("```")[1]
