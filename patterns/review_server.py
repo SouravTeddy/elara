@@ -28,6 +28,7 @@ from patterns.match import compute_match_key
 from patterns.run_synthesis import run_synthesis_for_approved
 from patterns.collect import collect_for_place
 from patterns.discover import load_city_neighborhoods
+from patterns.live_viral import load_live_viral_items, find_live_duplicate
 
 app = FastAPI()
 supabase = get_supabase_client()
@@ -146,7 +147,15 @@ def list_discovery_themes():
         .order("created_at", desc=True)
         .execute()
     )
-    return {"themes": res.data}
+    themes = res.data
+    live_viral = load_live_viral_items()
+    for t in themes:
+        if t["theme_type"] != "viral_moment":
+            continue
+        neighborhood_name = _neighborhood_name(t["city"], t["neighborhood"]) if t.get("neighborhood") else None
+        source_links = {s.get("link") for s in (t.get("source_results") or []) if s.get("link")}
+        t["possible_duplicate"] = find_live_duplicate(t["theme_label"], neighborhood_name, source_links, live_viral)
+    return {"themes": themes}
 
 
 @app.post("/api/discovery/{theme_id}/pick")
@@ -296,6 +305,7 @@ def index():
   .source-when { font-family: monospace; color: #a3a39a; flex: none; }
   .theme-sources a { color: #8a6a4e; }
   .picked-tag { font-family: monospace; font-size: 10px; color: #1c5a3d; text-transform: uppercase; margin-left: 8px; }
+  .dupe-flag { font-size: 11px; font-weight: 700; color: #9a3b12; background: #fbe8d9; border: 1px solid #e8b88a; border-radius: 4px; padding: 4px 7px; margin: 6px 0; }
   .pick-btn { background: #e6f2ea; border: 1.5px solid #1c5a3d; color: #1c5a3d; }
   .skip-btn { background: #fdeee5; border-color: #c9b8a3; color: #a34a1f; }
 </style></head>
@@ -360,10 +370,14 @@ function renderThemeCard(t) {
     const when = typeof s.age_days === 'number' ? `${s.age_days}d ago` : (s.date || 'date unknown');
     return `<div class="source-row"><a href="${s.link}" target="_blank">${s.domain}</a><span class="source-when">${when}</span></div>`;
   }).join('');
+  const dupeFlag = t.possible_duplicate
+    ? `<div class="dupe-flag">⚠ Possible duplicate of live pin: "${t.possible_duplicate}"</div>`
+    : '';
   return `
   <div class="theme-card ${t.status === 'picked' ? 'picked' : ''}">
     <div class="theme-city">${place} ${typeTag}</div>
     <div class="theme-label">${t.theme_label}${t.status === 'picked' ? '<span class="picked-tag">Picked</span>' : ''}</div>
+    ${dupeFlag}
     <div class="source-count">${sourceList.length} source${sourceList.length === 1 ? '' : 's'}</div>
     <div class="theme-sources">${sourceRows}</div>
     ${t.status === 'picked'
