@@ -68,6 +68,52 @@ def list_patterns():
     return {"pending": res.data, "needs_rereview": rereview.data}
 
 
+@app.get("/api/patterns/synthesized")
+def list_synthesized_patterns():
+    """Approved patterns Claude has already written a headline for —
+    once approved, a pattern drops out of /api/patterns entirely (that
+    endpoint only returns 'pending'/needs_rereview), so there was no way
+    to see real synthesis output on this page at all short of querying
+    Supabase directly. Read-only: this is a preview of what's ready to
+    manually populate into the live app, not a review/action step."""
+    if supabase is None:
+        raise HTTPException(500, "No Supabase client configured")
+    patterns = (
+        supabase.table("city_patterns")
+        .select("*")
+        .eq("status", "approved")
+        .not_.is_("headline", "null")
+        .order("last_synthesized_at", desc=True)
+        .execute()
+        .data
+    )
+    insufficient = (
+        supabase.table("city_patterns")
+        .select("id,place_label,city,neighborhood,last_synthesized_at")
+        .eq("status", "approved")
+        .is_("headline", "null")
+        .not_.is_("last_synthesized_at", "null")
+        .order("last_synthesized_at", desc=True)
+        .execute()
+        .data
+    )
+    episodes_by_pattern = {}
+    if patterns:
+        ep_rows = (
+            supabase.table("city_pattern_episodes")
+            .select("*")
+            .in_("pattern_id", [p["id"] for p in patterns])
+            .order("occurred_at", desc=True)
+            .execute()
+            .data
+        )
+        for e in ep_rows:
+            episodes_by_pattern.setdefault(e["pattern_id"], []).append(e)
+    for p in patterns:
+        p["episodes"] = episodes_by_pattern.get(p["id"], [])
+    return {"synthesized": patterns, "insufficient": insufficient}
+
+
 @app.post("/api/patterns/{pattern_id}/approve")
 def approve(pattern_id: str):
     supabase.table("city_patterns").update({
@@ -462,6 +508,7 @@ def index():
 <div class="tabbar">
   <button class="tab-btn active" id="tabBtnStory" onclick="switchTab('story')">📖 Story News</button>
   <button class="tab-btn" id="tabBtnViral" onclick="switchTab('viral')">🔥 Viral Posts</button>
+  <button class="tab-btn" id="tabBtnSynth" onclick="switchTab('synth')">✅ Synthesized</button>
 </div>
 
 <div id="tabStory" class="tab-panel">
@@ -514,21 +561,67 @@ def index():
   </div>
 </div>
 
+<div id="tabSynth" class="tab-panel" hidden>
+  <div class="discovery-section">
+    <h1 style="font-size:16px;">Synthesized &mdash; headline/episodes already written</h1>
+    <div class="howto">
+      <div class="step">Read-only preview, not a review step &mdash; these already passed Approve (human or auto-approve rule) and Synthesis.</div>
+      <div class="step">This is what's ready to manually populate into prototype/index.html's PATTERN_DATA &mdash; nothing here is live on the map until that copy step happens.</div>
+    </div>
+  </div>
+  <div id="synthesizedList" class="empty">Loading...</div>
+</div>
+
 <script>
 function escAttr(s) { return (s||'').replace(/'/g, "&#39;").replace(/"/g, "&quot;"); }
 
 function switchTab(name) {
   document.getElementById('tabStory').hidden = name !== 'story';
   document.getElementById('tabViral').hidden = name !== 'viral';
+  document.getElementById('tabSynth').hidden = name !== 'synth';
   document.getElementById('tabBtnStory').classList.toggle('active', name === 'story');
   document.getElementById('tabBtnViral').classList.toggle('active', name === 'viral');
+  document.getElementById('tabBtnSynth').classList.toggle('active', name === 'synth');
   try { localStorage.setItem('patternReviewTab', name); } catch {}
+  if (name === 'synth') loadSynthesized();
 }
 (function restoreTab() {
   let saved = 'story';
   try { saved = localStorage.getItem('patternReviewTab') || 'story'; } catch {}
-  if (saved === 'viral') switchTab('viral');
+  if (saved !== 'story') switchTab(saved);
 })();
+
+async function loadSynthesized() {
+  const el = document.getElementById('synthesizedList');
+  el.innerHTML = 'Loading...';
+  const res = await fetch('/api/patterns/synthesized');
+  const data = await res.json();
+  if (data.synthesized.length === 0 && data.insufficient.length === 0) {
+    el.innerHTML = '<p class="empty">Nothing synthesized yet &mdash; run Synthesis on approved patterns.</p>';
+    return;
+  }
+  const cards = data.synthesized.map(p => {
+    const badge = p.tone === 'serious' ? '⚠️ Documented Concern' : '🌶️ Spicy';
+    const episodesHtml = (p.episodes || []).map(e => `
+      <div class="source-row">
+        <span>${e.occurred_at || 'undated'} &mdash; ${e.headline}${e.is_opinion ? ' <i>(opinion)</i>' : ''}</span>
+        <a href="${e.source_url || '#'}" target="_blank">${e.source_name}</a>
+      </div>`).join('');
+    return `
+    <div class="theme-card">
+      <div class="theme-city">${p.city}${p.neighborhood ? ' &middot; ' + p.neighborhood : ''} &middot; ${badge} &middot; ${p.category_hint || ''}</div>
+      <div class="theme-label">${p.headline}</div>
+      <div class="theme-summary">${p.frame}</div>
+      <div class="source-count">${(p.episodes||[]).length} episode${(p.episodes||[]).length===1?'':'s'}</div>
+      <div class="theme-sources">${episodesHtml}</div>
+    </div>`;
+  }).join('');
+  const insufficientHtml = data.insufficient.length > 0 ? `
+    <h2 style="font-size:13px; color:#5c3a20; margin:22px 0 6px;">Insufficient per Claude (approved, but no coherent pattern — needs a human decision: discard, or move snippets elsewhere)</h2>
+    ${data.insufficient.map(p => `<div class="theme-card"><div class="theme-city">${p.city}${p.neighborhood ? ' &middot; ' + p.neighborhood : ''}</div><div class="theme-label">${p.place_label}</div></div>`).join('')}
+  ` : '';
+  el.innerHTML = cards + insufficientHtml;
+}
 
 function renderThemeCard(t) {
   const place = t.neighborhood ? `${t.neighborhood.replace(/_/g,' ')}, ${t.city}` : t.city;
