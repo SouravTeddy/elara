@@ -41,3 +41,33 @@ reason to keep both on the map.
   against the theme's label, and deletes every match immediately. The
   review page shows an alert listing what got removed so it's visible,
   never silent, but there's no separate confirmation step before deletion.
+
+## 4. Don't stack redundant place-name mentions in the pattern callout
+
+A neighborhood-scoped pattern (place_label *is* the neighborhood, e.g. the
+HSR garbage pattern) reads repetitive in a way a landmark-scoped one (place_
+label is a specific place inside a neighborhood, e.g. "Agara Lake") never
+did: the map already labels the neighborhood, `synthesize.py`'s headline
+formula always leads with "[Place]", and the frame separately always opens
+with the subject name too (both required — see rule there) — for a
+neighborhood-scoped pattern, every one of those independently says the same
+string, e.g. "HSR Layout" shown 4 times across one open-to-sheet flow.
+
+- Fix applied at the UI layer, not by changing the synthesis prompt: the
+  callout's location line (`renderPatternCallout` in `prototype/index.html`)
+  only shows `{location} · {category}` when the headline's own leading place
+  name is actually *different* from the location it would otherwise state —
+  true for landmark-scoped patterns (new information), false for
+  neighborhood-scoped ones (the map label and the headline already said it).
+  When redundant, the callout shows just the category.
+- The map's neighborhood label and the headline/frame copy are left alone —
+  those aren't the redundant part on their own, they only compound with the
+  callout's *separate* restatement of the same name.
+- Known gap, not yet addressed: the full sheet still shows the same headline
+  text as the callout (expected — same story, progressive disclosure) and
+  the frame still opens with the place name per `synthesize.py`'s own rule.
+  If a future pattern still reads as repetitive after this fix, the next
+  lever is softening the frame's opening (e.g. a pronoun/implicit subject)
+  rather than suppressing more UI — not done here since the frame is also
+  relied on to stand alone (e.g. in share previews) without the headline
+  next to it for context.

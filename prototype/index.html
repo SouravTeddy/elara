@@ -1114,43 +1114,71 @@
   .pattern-sheet-handle-zone { padding: 10px 0 6px; display: flex; justify-content: center; cursor: grab; touch-action: none; }
   .pattern-sheet-handle-zone .pill { width: 34px; height: 4px; background: var(--aged); border-radius: 3px; }
   .pattern-wire-scroll { height: calc(100% - 30px); overflow-y: auto; padding: 4px 20px 24px; touch-action: pan-y; }
-  .pattern-wire-eyebrow { font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-strong); margin-bottom: 5px; }
+  .pattern-wire-eyebrow { font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-strong); margin-bottom: 5px; }
   .pattern-wire-frame {
     font-family: 'IBM Plex Sans', sans-serif; font-size: 14.5px; color: #3a352c; line-height: 1.55;
     background: var(--bg); border-left: 3px solid var(--ink-strong); padding: 10px 12px; margin-bottom: 20px; border-radius: 0 4px 4px 0;
   }
-  .pattern-wire-line { position: relative; padding-left: 22px; }
-  .pattern-wire-line::before {
-    content: ''; position: absolute; left: 6px; top: 6px; bottom: 6px; width: 2px;
-    background: repeating-linear-gradient(0deg, var(--aged), var(--aged) 4px, transparent 4px, transparent 8px);
-  }
-  /* Year divider — for a pattern with many entries, groups them instead
-     of one long undifferentiated scroll. Minimal on purpose: no
-     accordion state, just a label breaking the dashed line. */
-  .pattern-wire-divider {
-    position: relative; margin: 4px 0 14px -22px; padding-left: 22px;
-    font-family: 'IBM Plex Mono', monospace; font-size: 10px; font-weight: 600;
-    color: var(--ink-body); letter-spacing: 0.06em;
-  }
-  .pattern-wire-divider::before { content: ''; position: absolute; left: 6px; top: 50%; width: 9px; height: 1px; background: var(--aged); }
-  .pattern-wire-entry { position: relative; margin-bottom: 20px; }
-  .pattern-wire-entry::before {
-    content: ''; position: absolute; left: -22px; top: 3px; width: 9px; height: 9px;
-    border-radius: 50%; background: #fffdf8; border: 2px solid var(--pin-ink);
-  }
-  .pattern-wire-entry.is-new { background: #f3faf6; border-radius: 0 8px 8px 0; padding: 8px 10px 8px 0; }
-  .pattern-wire-entry.is-new::before { border-color: #1c5a3d; }
-  .pattern-wire-meta-top { display: flex; align-items: baseline; gap: 7px; margin-bottom: 4px; flex-wrap: wrap; }
-  .pattern-wire-date-label { font-family: 'IBM Plex Mono', monospace; font-size: 10px; font-weight: 600; color: var(--ink-title); text-transform: uppercase; letter-spacing: 0.04em; }
-  .pattern-wire-date-when { font-family: 'IBM Plex Mono', monospace; font-size: 10px; color: var(--ink-body); }
-  .pattern-wire-cat { display: inline-block; font-family: 'IBM Plex Mono', monospace; font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-strong); border: 1px solid var(--aged); border-radius: 3px; padding: 1px 5px; }
-  .pattern-wire-new-tag { display: inline-block; font-family: 'IBM Plex Mono', monospace; font-size: 8.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: #1c5a3d; background: #e6f2ea; border-radius: 3px; padding: 1px 5px; }
   /* Reuses .sheet-ts (the news sheet's own header timestamp style) —
      #patternUpvoteCount only adds the empty-hide behavior .sheet-ts
      doesn't need, since a news sheet's timestamp is never empty. */
   #patternUpvoteCount:empty { display: none; }
   .pattern-wire-headline { font-family: 'IBM Plex Sans', sans-serif; font-weight: 600; font-size: 15px; color: #1c1c1c; line-height: 1.35; margin-bottom: 4px; }
   .pattern-wire-desc { font-family: 'IBM Plex Sans', sans-serif; font-size: 13.5px; color: #3a352c; line-height: 1.55; margin-bottom: 6px; }
+
+  /* Episode timeline — quirky redesign (proto approved in chat, see
+     patterns/CONTENT_RULES.md for the duplicate/date/opinion rules that
+     feed this data; this is purely presentation). Year divider is a
+     rotated pill tag, not plain text; each episode gets a fixed rotated
+     date stamp (month+year only — a day-precision date and a month-
+     precision one must render as the identical shape) instead of inline
+     text chips, because inline chips drifted position depending on
+     which optional chips (label/New) happened to precede them. */
+  .pattern-yearband { display: flex; align-items: center; gap: 8px; margin: 20px 0 18px; position: relative; }
+  .pattern-yearband:first-child { margin-top: 4px; }
+  .pattern-yearband .pin {
+    font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 15px; color: var(--ink-title);
+    background: #fdf0e3; border: 1.5px solid var(--ink-title); border-radius: 999px; padding: 2px 13px;
+    transform: rotate(-2deg); position: relative; z-index: 1;
+  }
+  .pattern-yearband::after { content: ''; flex: 1; height: 2px; background: repeating-linear-gradient(90deg, var(--aged) 0 6px, transparent 6px 11px); }
+
+  .pattern-year-entries { position: relative; }
+  .pattern-entry { position: relative; display: grid; grid-template-columns: 54px 1fr; column-gap: 14px; margin-bottom: 24px; }
+  .pattern-year-entries .pattern-entry:last-child { margin-bottom: 0; }
+
+  .pattern-stamp-col { display: flex; flex-direction: column; align-items: center; }
+  .pattern-body { min-width: 0; padding-top: 1px; }
+  .pattern-stamp {
+    font-family: 'IBM Plex Mono', monospace; font-weight: 700; font-size: 11px; color: var(--pin-ink);
+    background: #fffdf8; border: 1.5px solid var(--pin-ink); border-radius: 3px;
+    width: 54px; flex: none; text-align: center; padding: 6px 2px; transform: rotate(-2deg);
+    position: relative; z-index: 1; letter-spacing: 0.02em;
+  }
+  /* Connector stretches to the row's real height (grid default
+     align-self:stretch on .pattern-stamp-col) instead of a guessed fixed
+     pixel length — a fixed stub either fell short of a tall entry's
+     actual content or dangled past a short one. flex:1 always matches
+     exactly, for every entry including the last one in a year. */
+  .pattern-connector { width: 2px; flex: 1 1 auto; margin-top: 2px; background: repeating-linear-gradient(180deg, var(--aged) 0 5px, transparent 5px 9px); }
+
+  .pattern-chiprow { display: flex; flex-wrap: wrap; gap: 5px; margin-bottom: 6px; }
+  .pattern-chip {
+    display: inline-flex; align-items: center; font-family: 'IBM Plex Mono', monospace; font-size: 9.5px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.05em; border-radius: 999px; padding: 3px 9px;
+  }
+  .pattern-chip.label { color: var(--ink-strong); background: var(--bg); border: 1px solid var(--aged); }
+  .pattern-chip.opinion { color: #9a3412; background: #fdf0e3; border: 1px solid #e8b98a; }
+  .pattern-chip.new { color: #1c5a3d; background: #e6f2ea; border: 1px solid #a9d4bb; }
+
+  /* Opinion = a real pull-quote treatment, not just another text badge —
+     the source is a claim/reaction, not a confirmed report, and the
+     quote mark says that at a glance. */
+  .pattern-opinion-wrap { background: #faf5ea; border: 1.5px dashed var(--aged); border-radius: 4px 14px 14px 14px; padding: 10px 14px 10px 30px; position: relative; }
+  .pattern-opinion-wrap::before {
+    content: '\201C'; position: absolute; left: 6px; top: 2px; font-family: 'Fredoka', sans-serif; font-weight: 700;
+    font-size: 34px; line-height: 1; color: #e8b98a;
+  }
 
   /* Upvote + share badges for story mode — a separate layer, NOT children
      of #patternSheet. #patternSheet needs overflow:hidden to clip its own
@@ -4078,6 +4106,11 @@ function buildDummySwipeStories() {
     // -> human review -> patterns/synthesize.py), not placeholder text —
     // the 7 fake pt-1..pt-7 entries previously here are gone.
     { id: 'pt-agara', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6360, lat: 12.9095, headline: 'Agara Lake Accumulates Sewage and Pollution Across Multiple Documented Cycles', subtitle: "Agara Lake, a 98-acre urban lake in Bangalore's HSR Layout, has experienced repeated cycles of water degradation driven by sewage inflow, solid waste dumping, water hyacinth overgrowth, and stormwater overflow, documented across multiple civic and environmental reports.", source_name: 'Earth5R & Citizen Matters' },
+    // Discovery -> picked -> seeded (two near-duplicate discovery themes
+    // merged into this one city_patterns row, see patterns/match.py's
+    // group_duplicate_themes) -> approved -> synthesized. First real
+    // output of the full HSR pilot pipeline.
+    { id: 'pt-hsr-garbage', category: 'pattern', neighborhood: 'HSR Layout', lng: 77.6446, lat: 12.9121, headline: 'HSR Layout Dumping Site Faces Multiple Times Enforcement Action in 2026', subtitle: 'HSR Layout in Bangalore has experienced repeated unauthorized garbage dumping incidents across multiple sectors, with at least 5 distinct enforcement actions and resident reports documented between March and September 2026, plus ongoing collection and accumulation issues spanning years.', source_name: 'GBA & Community Reports' },
     // Real viral-moment items, picked by hand from patterns/discover.py's
     // viral discovery run + reviewed at localhost:8777 (see
     // city_discovery_themes, theme_type='viral_moment', status='picked').
@@ -4134,6 +4167,32 @@ const PATTERN_DATA = {
       { year: '2024', label: null, when: 'May 2024', cat: 'civic', headline: 'Sewage and wastewater identified as major threats to Agara Lake ecosystem', desc: 'A detailed ecological assessment identifies sewage inflow and wastewater pollution as among the biggest threats to the lake, alongside solid waste and other degradation factors.', src: 'Earth5R', url: 'https://earth5r.org/agara-lake-ecological-revival-bengaluru/' },
       { year: '2026', label: null, when: 'Jun 2026', cat: 'civic', headline: 'Agara Lake found breeding antibiotic-resistant bacteria', desc: 'A recent study reveals that Agara Lake has become a breeding ground for dangerous, antibiotic-resistant bacteria unaffected by standard antibiotics, posing a public health risk.', src: 'Bangalore Mirror', url: 'https://bangaloremirror.indiatimes.com/bangalore/civic/agara-lake-breeds-drug-defying-germs/articleshow/131866489.cms' },
       { year: '2026', label: null, when: 'Sep 2026', cat: 'civic', headline: 'Invasive vegetation and nutrient overload threaten Agara Lake water quality', desc: 'Community reports document that the lake is overwhelmed by invasive vegetation and excessive nutrient loads, causing declining water quality, reduced oxygen levels, and ecosystem degradation.', src: 'Reddit', url: 'https://www.reddit.com/r/bangalore/comments/1w0fd3p/bye_bye_agara_lake/' },
+    ],
+  },
+  'pt-hsr-garbage': {
+    tone: 'serious',
+    categoryHint: 'civic',
+    hasNewEpisode: false,
+    upvotes: 0,
+    calloutHeadline: 'HSR Layout Dumping Site Faces Multiple Times Enforcement Action in 2026',
+    calloutLocation: 'HSR Layout, Bangalore',
+    wireHeader: 'HSR Layout Dumping Site Faces Multiple Times Enforcement Action in 2026',
+    frame: 'HSR Layout in Bangalore has experienced repeated unauthorized garbage dumping incidents across multiple sectors, with at least 5 distinct enforcement actions and resident reports documented between March and September 2026, plus ongoing collection and accumulation issues spanning years.',
+    episodes: [
+      { year: '2015', label: 'First documented in news', when: '9 Dec 2015', cat: 'civic', isOpinion: false, headline: 'HSR Layout dumping ground sees 440-ton reduction', desc: 'Residents of HSR Layout and surrounding Kudlu area reported relief after trash accumulation at a dumping ground was reduced by 440 tons, indicating longstanding dumping problems in the area.', src: 'Bangalore Mirror', url: 'https://bangaloremirror.indiatimes.com/bangalore/civic/hsr-layout-gets-some-relief-after-trash-to-dumping-ground-reduced-by-440-tons/articleshow/50098291.cms' },
+      { year: '2018', label: null, when: '24 Jul 2018', cat: 'civic', isOpinion: false, headline: 'HSR Layout flyover footpath turned into dumping yard', desc: 'The footpath at HSR Layout flyover was turned into a dumping yard, with BBMP garbage collection autos themselves dumping garbage there.', src: 'The Hindu', url: 'https://www.thehindu.com/news/cities/bangalore/think-twice-before-dumping-garbage-on-the-road/article24505901.ece' },
+      { year: '2025', label: null, when: '18 Jul 2025', cat: 'civic', isOpinion: true, headline: 'Resident reports garbage burning and civic neglect in HSR Layout', desc: 'A Bangalore resident expressed frustration over pollution, noise, and poor civic upkeep in HSR Layout, including garbage burning, triggering online discussion about broader waste management failures.', src: 'Hindustan Times', url: 'https://www.hindustantimes.com/trending/bengaluru-resident-vents-frustration-over-high-rent-garbage-burning-and-poor-civic-sense-i-am-fed-up-101752828010565.html' },
+      { year: '2025', label: null, when: '30 Oct 2025', cat: 'civic', isOpinion: false, headline: 'BSWML waste-tracing program identifies illegal dumpers citywide', desc: 'Bangalore Solid Waste Management Limited traced and returned illegally dumped waste to 190 households across the city, including HSR Layout, as part of enforcement against illegal dumping.', src: 'The Hindu', url: 'https://www.thehindu.com/news/cities/bangalore/dump-it-get-it-back-bswml-returns-waste-to-homes-of-litterbugs-in-bengaluru/article70220384.ece' },
+      { year: '2026', label: null, when: '9 Mar 2026', cat: 'civic', isOpinion: false, headline: 'HSR Layout struggles with 6,000 tonnes daily waste overflow', desc: 'Bengaluru faces up to 6,000 tonnes of daily waste spilling into illegal dumpsites; HSR Layout is cited as a suburb where community action is addressing the crisis.', src: 'DW', url: 'https://www.dw.com/en/bengaluru-residents-battle-mounting-waste/video-76230999' },
+      { year: '2026', label: 'Enforcement action', when: 'Jul 2026', cat: 'civic', isOpinion: false, headline: 'GBA enforcement drive: ₹10,000 fine for illegal dumping in HSR Layout', desc: 'A ₹10,000 fine was imposed on a violator for illegal waste dumping in HSR Layout as part of an enforcement drive by GBA (Bruhat Bengaluru Mahanagara Palike) against unauthorized garbage dumping.', src: 'GBA (Bruhat Bengaluru Mahanagara Palike)', url: 'https://www.facebook.com/GBAoffice/posts/-enforcement-drive-against-unauthorized-garbage-dumpingbengaluru-south-city-corp/27602879219328963/' },
+      { year: '2026', label: null, when: 'Aug 2026', cat: 'civic', isOpinion: false, headline: '₹7,500 fine imposed for dumping in HSR Layout 7th Sector', desc: 'A fine of ₹7,500 was levied for dumping garbage on the roadside in HSR Layout 7th Sector, with GBA marshals actively monitoring and enforcing waste segregation rules.', src: 'Bengaluru South City Corporation (GBA)', url: 'https://www.facebook.com/bscc.gba/posts/-waste-dumping-hsr-layout%EF%B8%8F-bengaluru-south-city-corporation-with-bswml-identifie/122143472445047196/' },
+      { year: '2026', label: null, when: 'Aug 2026', cat: 'civic', isOpinion: true, headline: 'Garbage dumped regularly at 24th Main near Central Ground Water Board', desc: 'A resident reported that garbage is being dumped regularly on 24th Main in HSR Layout, beside the Central Ground Water Board and in front of the Artizent office, despite regular cleaning efforts.', src: 'Instagram', url: 'https://www.instagram.com/reel/DcRWWs_PffO/' },
+      { year: '2026', label: 'Enforcement action', when: 'Aug 2026', cat: 'civic', isOpinion: false, headline: 'Three fined ₹1,000 each for roadside dumping in HSR Sector 6', desc: 'Three people were fined ₹1,000 each for allegedly dumping garbage on the roadside in HSR Layout\'s 6th Sector.', src: 'Instagram/GBA', url: 'https://www.instagram.com/reel/DcLarVaDVxv/' },
+      { year: '2026', label: null, when: 'Sep 2026', cat: 'civic', isOpinion: false, headline: 'Indian Ploggers Army clears litter near BDA Shopping Complex', desc: 'As part of the Freedom from Waste Campaign, community groups including Indian Ploggers Army cleared litter near BDA Shopping Complex in HSR Layout, addressing waste issues from eateries and irresponsible disposal.', src: 'GBA', url: 'https://www.facebook.com/bscc.gba/posts/%EF%B8%8F-freedom-from-waste-campaign-hsr-layoutas-part-of-the-freedom-from-waste-campai/122144902527047196/' },
+      { year: '2026', label: 'Follow-up', when: 'Sep 2026', cat: 'civic', isOpinion: true, headline: 'Garbage dumping in Sector 1 continues despite repeated complaints', desc: 'Late-night garbage dumping was reported in HSR Layout Sector 1/6, with residents stating that multiple complaints have been raised through CPGRAMS (Centralized Public Grievance Redressal and Monitoring System) without resolution.', src: 'Instagram', url: 'https://www.instagram.com/reel/DY9m7ZiyHUM/' },
+      { year: '2026', label: 'Enforcement action', when: 'Sep 2026', cat: 'civic', isOpinion: false, headline: 'Three fined after late-night dumping caught in HSR Sector 6', desc: 'Three people were identified and fined by GBA officials after being caught dumping waste near Sector 6, HSR Layout during late night hours.', src: 'GBA/Instagram', url: 'https://www.instagram.com/reel/Ddi8cXTSLii/' },
+      { year: '2026', label: null, when: 'Sep 2026', cat: 'civic', isOpinion: true, headline: 'Waste dumping recurs at HSR Layout 7th Sector near Vandhana Flora Apartments', desc: 'A resident raised concerns about waste being dumped repeatedly at the same spot in HSR Layout 7th Sector, near Vandhana Flora Apartments, indicating persistent dumping despite enforcement.', src: 'Instagram', url: 'https://www.instagram.com/reel/DctapyhhEAp/' },
+      { year: '2026', label: null, when: 'Sep 2026', cat: 'civic', isOpinion: true, headline: 'Waste accumulation on 25th C Cross creating hygiene concerns', desc: 'Residents raised concerns about accumulated waste on 25th C Cross in HSR Layout, reporting that it is attracting houseflies and stray dogs, creating hygiene and sanitation concerns.', src: 'Facebook/GBA', url: 'https://www.facebook.com/61574708584004/videos/residents-raise-waste-management-concern-on-25th-c-cross-hsr-layoutresidents-of-/2191568494996883/' },
     ],
   },
 };
@@ -4194,12 +4253,22 @@ function renderPatternCallout(pinId) {
   }
   document.getElementById('patternCalloutNewBadge').style.display = showNew ? 'inline-flex' : 'none';
   document.getElementById('patternCalloutHeadline').textContent = d.calloutHeadline;
+  // Place-name repetition rule (patterns/CONTENT_RULES.md #4): the map
+  // label already names the neighborhood, so this line only adds new
+  // information when the headline's own leading place differs from it —
+  // true for a landmark-scoped pattern ("Agara Lake" headline under an
+  // "HSR Layout" map label), false for a neighborhood-scoped one (both
+  // literally say "HSR Layout"). Drop the redundant half instead of
+  // stacking two identical place names right on top of each other.
   // The category word is derived from CATEGORY_LABEL, never hand-typed —
   // a literal lowercase "civic" baked into calloutDesc is exactly the bug
   // this caused (CATEGORY_LABEL already exists as the one correct source,
   // same one renderPatternSheet's own tag line uses).
-  document.getElementById('patternCalloutDesc').innerHTML =
-    `${d.calloutLocation} &middot; ${CATEGORY_LABEL[d.categoryHint] || d.categoryHint}`;
+  const calloutPlace = (d.calloutLocation.split(',')[0] || '').trim().toLowerCase();
+  const headlineLeadsWithPlace = calloutPlace && d.calloutHeadline.toLowerCase().startsWith(calloutPlace);
+  document.getElementById('patternCalloutDesc').innerHTML = headlineLeadsWithPlace
+    ? `${CATEGORY_LABEL[d.categoryHint] || d.categoryHint}`
+    : `${d.calloutLocation} &middot; ${CATEGORY_LABEL[d.categoryHint] || d.categoryHint}`;
 }
 
 // Empty string (not "0 upvotes") when there's nothing to show yet —
@@ -4211,8 +4280,45 @@ function upvoteCountLabel(n) {
   return `${shown} upvote${n === 1 ? '' : 's'}`;
 }
 
+// Episodes sort purely by date, never by category/type — an opinion-
+// tagged entry, a civic report, a traffic entry all interleave on the
+// same timeline exactly as they occurred. year+when are both just
+// display strings (not ISO dates), so when is parsed first (it carries
+// the month too) falling back to year-only, and anything with neither
+// sorts last rather than being dropped. Newest-first: most recent
+// episode at the top (where a "New" one naturally lands), oldest at
+// the bottom — flip the comparator here, not at the call site, so
+// there's one place that owns the direction.
+function episodeSortKey(e) {
+  if (e.when) {
+    const t = Date.parse(e.when);
+    if (!isNaN(t)) return t;
+  }
+  if (e.year) {
+    const t = Date.parse(e.year);
+    if (!isNaN(t)) return t;
+  }
+  return -Infinity; // undated sorts last even when newest-first
+}
+
+// Date stamp shows month+year only, never the day — a day-precision
+// episode and a month-precision one must render as the identical shape
+// (see CONTENT_RULES.md's note on date display), not a two-line stamp
+// for one and a one-line stamp for the other. e.when is a display
+// string already ("9 Dec 2015" or "Jul 2026"), not an ISO date, so this
+// just takes the last two whitespace-separated tokens.
+function stampParts(e) {
+  if (e.when) {
+    const parts = e.when.trim().split(/\s+/);
+    if (parts.length >= 2) return { mon: parts[parts.length - 2].slice(0, 3).toUpperCase(), yr: parts[parts.length - 1] };
+  }
+  if (e.year) return { mon: null, yr: e.year };
+  return null;
+}
+
 function renderPatternSheet(pinId) {
   const d = PATTERN_DATA[pinId];
+  const sortedEpisodes = [...d.episodes].sort((a, b) => episodeSortKey(b) - episodeSortKey(a));
   let html = `
     <div class="sheet-tag">
       <span class="sheet-category">${CATEGORY_LABEL.pattern}${d.categoryHint ? ' &middot; ' + (CATEGORY_LABEL[d.categoryHint] || d.categoryHint) : ''}</span>
@@ -4221,31 +4327,48 @@ function renderPatternSheet(pinId) {
     <hr class="sheet-rule">
     <div class="sheet-title">${d.wireHeader}</div>
     <div class="pattern-wire-eyebrow">Summary</div>
-    <div class="pattern-wire-frame">${d.frame}</div>
-    <div class="pattern-wire-line">`;
-  let lastYear = null;
-  for (const e of d.episodes) {
-    if (e.year && e.year !== lastYear) {
-      html += `<div class="pattern-wire-divider">${e.year}</div>`;
-      lastYear = e.year;
+    <div class="pattern-wire-frame">${d.frame}</div>`;
+
+  // Group consecutive same-year episodes so the connecting line can
+  // break at every year boundary instead of running the whole card —
+  // each group gets its own .pattern-year-entries wrapper, and only
+  // entries WITHIN one group connect to each other.
+  let i = 0;
+  while (i < sortedEpisodes.length) {
+    const year = sortedEpisodes[i].year || '';
+    const group = [];
+    while (i < sortedEpisodes.length && (sortedEpisodes[i].year || '') === year) {
+      group.push(sortedEpisodes[i]);
+      i++;
     }
-    // No date chip at all when none is known — an explicit "date
-    // unavailable" repeated on every entry is noise, not information,
-    // same lesson as dropping the generic "Recurred" label earlier.
-    // Absence just reads as absence.
-    const whenChip = e.when ? `<span class="pattern-wire-date-when">${e.when}</span>` : '';
-    const labelChip = e.label ? `<span class="pattern-wire-date-label">${e.label}</span>${e.when ? '<span class="pattern-wire-date-when">&middot;</span>' : ''}` : '';
-    const srcLink = e.url
-      ? `<a class="sheet-src" href="${e.url}" target="_blank" rel="noopener">Source: <span class="who">${e.src}</span></a>`
-      : `<span class="sheet-src">Source: <span class="who">${e.src}</span></span>`;
-    html += `<div class="pattern-wire-entry${e.isNew ? ' is-new' : ''}">
-      <div class="pattern-wire-meta-top">${e.isNew ? '<span class="pattern-wire-new-tag">New</span>' : ''}${labelChip}${whenChip}<span class="pattern-wire-cat">${e.cat}</span></div>
-      <div class="pattern-wire-headline">${e.headline}</div>
-      <div class="pattern-wire-desc">${e.desc}</div>
-      ${srcLink}
-    </div>`;
+    if (year) html += `<div class="pattern-yearband"><span class="pin">${year}</span></div>`;
+    html += `<div class="pattern-year-entries">`;
+    for (const e of group) {
+      const stamp = stampParts(e);
+      const stampHtml = stamp ? `${stamp.mon ? stamp.mon + '<br>' : ''}${stamp.yr}` : '&mdash;';
+      const srcLink = e.url
+        ? `<a class="sheet-src" href="${e.url}" target="_blank" rel="noopener">Source: <span class="who">${e.src}</span></a>`
+        : `<span class="sheet-src">Source: <span class="who">${e.src}</span></span>`;
+      const chips = `${e.isNew ? '<span class="pattern-chip new">New</span>' : ''}${e.label ? `<span class="pattern-chip label">${e.label}</span>` : ''}`;
+      const opinionChip = e.isOpinion ? '<span class="pattern-chip opinion">Opinion</span>' : '';
+      const body = e.isOpinion
+        ? `<div class="pattern-opinion-wrap">
+            <div class="pattern-chiprow">${chips}${opinionChip}</div>
+            <div class="pattern-wire-headline">${e.headline}</div>
+            <div class="pattern-wire-desc">${e.desc}</div>
+            ${srcLink}
+          </div>`
+        : `${chips ? `<div class="pattern-chiprow">${chips}</div>` : ''}
+          <div class="pattern-wire-headline">${e.headline}</div>
+          <div class="pattern-wire-desc">${e.desc}</div>
+          ${srcLink}`;
+      html += `<div class="pattern-entry${e.isNew ? ' is-new' : ''}">
+        <div class="pattern-stamp-col"><div class="pattern-stamp">${stampHtml}</div><div class="pattern-connector"></div></div>
+        <div class="pattern-body">${body}</div>
+      </div>`;
+    }
+    html += `</div>`;
   }
-  html += `</div>`;
   patternWireScrollEl.innerHTML = html;
 }
 
