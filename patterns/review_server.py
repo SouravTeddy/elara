@@ -708,6 +708,7 @@ async function runSynthesis() {
       logEl.innerHTML = data.log.map(e => {
         if (e.status === 'ok') return `<div class="entry ok">${e.place_label}, ${e.city}: "${e.headline}" — ${e.episode_count} episodes written</div>`;
         if (e.status === 'insufficient') return `<div class="entry insufficient">${e.place_label}, ${e.city}: insufficient — ${e.detail}</div>`;
+        if (e.status === 'skipped') return `<div class="entry">${e.place_label}, ${e.city}: skipped — ${e.detail}</div>`;
         return `<div class="entry failed">${e.place_label}, ${e.city}: failed — ${e.detail}</div>`;
       }).join('');
     }

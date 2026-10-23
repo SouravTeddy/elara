@@ -19,12 +19,25 @@ from db.supabase_client import get_supabase_client
 
 def run_synthesis_for_approved(supabase, client) -> list[dict]:
     """Shared by the CLI entrypoint and the review page's button. Returns
-    one log entry per approved pattern: {place_label, city, status, ...}."""
+    one log entry per approved pattern: {place_label, city, status, ...}.
+
+    Skips a pattern that's already been synthesized (last_synthesized_at
+    set) UNLESS has_new_episode is true — found live before this existed:
+    running this over all 92 approved Bangalore patterns would have
+    silently re-synthesized the 2 that were already done (Agara Lake, the
+    HSR garbage pattern), wasting tokens and — since synthesis is
+    non-deterministic — risking different output than what's already
+    manually copied into the live app, with nothing surfacing that drift."""
     approved = supabase.table("city_patterns").select("*").eq("status", "approved").execute().data
     log = []
 
     for pattern in approved:
         entry = {"place_label": pattern["place_label"], "city": pattern["city"]}
+        if pattern.get("last_synthesized_at") and not pattern.get("has_new_episode"):
+            entry["status"] = "skipped"
+            entry["detail"] = "already synthesized, no new evidence since"
+            log.append(entry)
+            continue
         try:
             result = synthesize(pattern["place_label"], pattern["city"], pattern["raw_snippets"], client=client)
         except Exception as e:
@@ -87,6 +100,8 @@ def run():
         elif entry["status"] == "insufficient":
             print(f"  INSUFFICIENT per Claude: {entry['detail'][:200]}")
             print("  (You approved this as a human — leaving existing headline/episodes untouched.)\n")
+        elif entry["status"] == "skipped":
+            print(f"  SKIPPED: {entry['detail']}\n")
         else:
             print(f"  FAILED: {entry['detail']} — leaving existing headline/episodes untouched\n")
 
