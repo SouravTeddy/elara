@@ -24,7 +24,7 @@ from pydantic import BaseModel
 import anthropic
 
 from db.supabase_client import get_supabase_client
-from patterns.match import compute_match_key, group_duplicate_themes
+from patterns.match import compute_match_key, group_duplicate_themes, find_cross_type_duplicate
 from patterns.run_synthesis import run_synthesis_for_approved
 from patterns.collect import collect_for_place
 from patterns.discover import load_city_neighborhoods
@@ -150,12 +150,21 @@ def list_discovery_themes():
     )
     themes = res.data
     live_viral = load_live_viral_items()
+    patterns_batch = [t for t in themes if t["theme_type"] != "viral_moment"]
+    viral_batch = [t for t in themes if t["theme_type"] == "viral_moment"]
     for t in themes:
-        if t["theme_type"] != "viral_moment":
-            continue
-        neighborhood_name = _neighborhood_name(t["city"], t["neighborhood"]) if t.get("neighborhood") else None
-        source_links = {s.get("link") for s in (t.get("source_results") or []) if s.get("link")}
-        t["possible_duplicate"] = find_live_duplicate(t["theme_label"], neighborhood_name, source_links, live_viral)
+        if t["theme_type"] == "viral_moment":
+            neighborhood_name = _neighborhood_name(t["city"], t["neighborhood"]) if t.get("neighborhood") else None
+            source_links = {s.get("link") for s in (t.get("source_results") or []) if s.get("link")}
+            t["possible_duplicate"] = find_live_duplicate(t["theme_label"], neighborhood_name, source_links, live_viral)
+        # Cross-type check (CONTENT_RULES.md #5): a story discovery
+        # surfaced on both sides — once because it recurs, once because
+        # a clip of it went viral — with nothing catching the overlap
+        # before this. Checked against the OTHER type's current batch,
+        # regardless of which type this theme is.
+        other_batch = viral_batch if t["theme_type"] != "viral_moment" else patterns_batch
+        cross = find_cross_type_duplicate(t, other_batch)
+        t["cross_type_duplicate"] = cross["theme_label"] if cross else None
     return {"themes": themes}
 
 
@@ -372,6 +381,7 @@ def index():
   .theme-sources a { color: #8a6a4e; }
   .picked-tag { font-family: monospace; font-size: 10px; color: #1c5a3d; text-transform: uppercase; margin-left: 8px; }
   .dupe-flag { font-size: 11px; font-weight: 700; color: #9a3b12; background: #fbe8d9; border: 1px solid #e8b88a; border-radius: 4px; padding: 4px 7px; margin: 6px 0; }
+  .dupe-flag.cross-type { color: #7a2d8a; background: #f1e3f7; border-color: #cda3dd; }
   .pick-btn { background: #e6f2ea; border: 1.5px solid #1c5a3d; color: #1c5a3d; }
   .skip-btn { background: #fdeee5; border-color: #c9b8a3; color: #a34a1f; }
 </style></head>
@@ -439,11 +449,15 @@ function renderThemeCard(t) {
   const dupeFlag = t.possible_duplicate
     ? `<div class="dupe-flag">⚠ Possible duplicate of live pin: "${t.possible_duplicate}"</div>`
     : '';
+  const crossTypeFlag = t.cross_type_duplicate
+    ? `<div class="dupe-flag cross-type">⚠ Also surfaced as ${t.theme_type === 'viral_moment' ? 'a recurring pattern' : 'a viral moment'}: "${t.cross_type_duplicate}"</div>`
+    : '';
   return `
   <div class="theme-card ${t.status === 'picked' ? 'picked' : ''}">
     <div class="theme-city">${place} ${typeTag}</div>
     <div class="theme-label">${t.theme_label}${t.status === 'picked' ? '<span class="picked-tag">Picked</span>' : ''}</div>
     ${dupeFlag}
+    ${crossTypeFlag}
     <div class="source-count">${sourceList.length} source${sourceList.length === 1 ? '' : 's'}</div>
     <div class="theme-sources">${sourceRows}</div>
     ${t.status === 'picked'

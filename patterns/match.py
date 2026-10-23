@@ -73,6 +73,34 @@ def group_duplicate_themes(themes: list[dict], threshold: float = 0.5) -> list[l
     return groups
 
 
+def find_cross_type_duplicate(theme: dict, other_type_themes: list[dict], threshold: float = 0.5) -> dict | None:
+    """Checks one discovery theme against themes of the OTHER theme_type
+    (recurring_pattern vs viral_moment) for the same city+neighborhood —
+    _find_existing_theme and group_duplicate_themes both dedup WITHIN one
+    theme_type only, so a story that got independently surfaced by both
+    the pattern-discovery queries and the viral-discovery queries (plausible:
+    one specific clip from an ongoing civic issue going viral) had nothing
+    catching the overlap. Same link-overlap-first-then-word-overlap
+    heuristic and 0.5 threshold as live_viral.py/news_overlap.py, for
+    consistency. Advisory only — returns the matching theme dict (caller
+    decides what to do), never merges or blocks anything itself."""
+    theme_links = {s.get("link") for s in (theme.get("source_results") or []) if s.get("link")}
+    theme_words = set(normalize_place_label(theme["theme_label"]).split())
+    for other in other_type_themes:
+        if other["city"] != theme["city"] or other.get("neighborhood") != theme.get("neighborhood"):
+            continue
+        other_links = {s.get("link") for s in (other.get("source_results") or []) if s.get("link")}
+        if theme_links and other_links and theme_links & other_links:
+            return other
+        other_words = set(normalize_place_label(other["theme_label"]).split())
+        if not theme_words or not other_words:
+            continue
+        overlap = len(theme_words & other_words) / len(theme_words | other_words)
+        if overlap >= threshold:
+            return other
+    return None
+
+
 def has_new_snippets(existing_pattern: dict, new_snippets: list[Snippet]) -> bool:
     """True if any newly collected snippet link wasn't already stored on
     this pattern — the trigger for needs_rereview on a discarded pattern,

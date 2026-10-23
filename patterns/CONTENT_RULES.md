@@ -71,3 +71,29 @@ string, e.g. "HSR Layout" shown 4 times across one open-to-sheet flow.
   rather than suppressing more UI — not done here since the frame is also
   relied on to stand alone (e.g. in share previews) without the headline
   next to it for context.
+
+## 5. Cross-type duplicates: a story shouldn't surface as both a pattern and a viral moment
+
+Every dedup check built before this one (`_find_existing_theme`,
+`group_duplicate_themes`) is scoped to ONE `theme_type` at a time —
+recurring-pattern discovery only ever checks against other recurring-pattern
+themes, viral discovery only against other viral themes. Nothing checked
+whether the SAME real-world story got independently surfaced by both: a
+recurring civic issue (e.g. HSR garbage dumping) and one specific clip of it
+going viral are a realistic way for this to happen, not a hypothetical.
+
+- `patterns/match.py`'s `find_cross_type_duplicate(theme, other_type_themes)`
+  checks a theme against the *other* `theme_type`'s current batch (same
+  city+neighborhood, link-overlap first then word-overlap ≥0.5 — same
+  heuristic as rules 2/3, for consistency). Wired into `/api/discovery` in
+  `review_server.py`, runs for every theme regardless of its own type.
+- Advisory only, like rule 2 — surfaces a `⚠ Also surfaced as a recurring
+  pattern/viral moment: "..."` flag on the review card. No auto-merge, no
+  auto-block. The human decides: these can legitimately be two different,
+  independent facts (a neighborhood with a recurring issue that *also* had
+  an unrelated viral moment), so this is a flag to check, not an error to
+  silently resolve.
+- Verified with a synthetic test (not just "it ran without crashing"):
+  confirmed it catches a shared-link case, a reworded-but-same-story case
+  (word overlap only, no shared link), and correctly returns no match for a
+  genuinely unrelated story in the same neighborhood.
