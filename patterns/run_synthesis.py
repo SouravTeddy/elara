@@ -58,6 +58,7 @@ def run_synthesis_for_approved(supabase, client) -> list[dict]:
                 "category": e["category"],
                 "headline": e["headline"],
                 "description": e["description"],
+                "is_opinion": e.get("is_opinion", False),
                 "source_name": e["source_name"],
                 "source_url": e.get("source_url"),
             }
