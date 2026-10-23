@@ -19,6 +19,7 @@ from crawler.retention import prune_stale_events
 from crawler.scheduler import register_crawl_jobs
 from crawler.user_status import sync_user_status
 from db.supabase_client import get_supabase_client
+from patterns.retention import prune_stale_viral_picks
 from share import render_share_page
 from share_image import render_share_image
 
@@ -131,6 +132,22 @@ async def lifespan(app: FastAPI):
             trigger="interval",
             minutes=24 * 60,
             id="sync_user_status",
+            replace_existing=True,
+            next_run_time=datetime.now(),
+        )
+        # Same cadence/pattern as prune_stale_events above. Picking a viral
+        # theme has no seeder step by design (see patterns/CONTENT_RULES.md
+        # rule 3) — a picked viral theme never naturally leaves the review
+        # queue the way a seeded recurring-pattern one does, so without this
+        # it just accumulates as dead clutter forever (confirmed live: 11 of
+        # 16 picked viral themes were week-old leftovers from before this
+        # existed). Only 'picked' viral themes age out — an undecided 'new'
+        # one is a separate question this job doesn't touch.
+        _scheduler.add_job(
+            prune_stale_viral_picks,
+            trigger="interval",
+            minutes=24 * 60,
+            id="prune_stale_viral_picks",
             replace_existing=True,
             next_run_time=datetime.now(),
         )
