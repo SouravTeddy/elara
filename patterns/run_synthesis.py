@@ -47,6 +47,15 @@ def run_synthesis_for_approved(supabase, client) -> list[dict]:
             continue
 
         if result.get("insufficient"):
+            # Mark as attempted (last_synthesized_at) even though nothing
+            # was written — without this, the skip logic above never
+            # triggers for an insufficient pattern, so every future
+            # synthesis run would silently re-pay to re-ask Claude the
+            # same question forever. headline/frame/episodes stay null,
+            # which is the real signal something needs a human decision
+            # (discard it, or move its snippets to a more specific place
+            # via the review page) — this never happens automatically.
+            supabase.table("city_patterns").update({"last_synthesized_at": "now()"}).eq("id", pattern["id"]).execute()
             entry["status"] = "insufficient"
             entry["detail"] = result["reason"]
             log.append(entry)
