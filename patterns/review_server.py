@@ -24,7 +24,10 @@ from pydantic import BaseModel
 import anthropic
 
 from db.supabase_client import get_supabase_client
-from patterns.match import compute_match_key, group_duplicate_themes, find_cross_type_duplicate, find_live_pattern_duplicate
+from patterns.match import (
+    compute_match_key, group_duplicate_themes, find_cross_type_duplicate, find_live_pattern_duplicate,
+    score_pattern_confidence, PATTERN_CONFIDENCE_MIN_INCIDENTS, PATTERN_CONFIDENCE_MIN_SOURCES, PATTERN_CONFIDENCE_MIN_MONTHS,
+)
 from patterns.run_synthesis import run_synthesis_for_approved
 from patterns.collect import collect_for_place
 from patterns.discover import load_city_neighborhoods
@@ -71,6 +74,35 @@ def approve(pattern_id: str):
         "status": "approved", "needs_rereview": False, "reviewed_at": "now()",
     }).eq("id", pattern_id).execute()
     return {"ok": True}
+
+
+@app.post("/api/patterns/auto-approve")
+def auto_approve_patterns():
+    """Free — pure DB read + scoring + update, no Serper/Claude calls, so
+    unlike run-seeder/run-synthesis this never needs a spend confirmation.
+    Only ever approves; a pattern that doesn't qualify is left exactly as
+    it was (status unchanged, still 'pending' for a human) — see
+    patterns/match.py's score_pattern_confidence for the rule itself and
+    why it's one-directional."""
+    if supabase is None:
+        raise HTTPException(500, "No Supabase client configured")
+    pending = supabase.table("city_patterns").select("*").eq("status", "pending").execute().data
+    approved, needs_review = [], []
+    for p in pending:
+        score = score_pattern_confidence(p)
+        entry = {"place_label": p["place_label"], "id": p["id"], **score}
+        if score["qualifies"]:
+            supabase.table("city_patterns").update({
+                "status": "approved", "needs_rereview": False, "reviewed_at": "now()",
+                "reviewed_by": (
+                    f"auto-approved: incidents>={PATTERN_CONFIDENCE_MIN_INCIDENTS}, "
+                    f"sources>={PATTERN_CONFIDENCE_MIN_SOURCES}, months>={PATTERN_CONFIDENCE_MIN_MONTHS}"
+                ),
+            }).eq("id", p["id"]).execute()
+            approved.append(entry)
+        else:
+            needs_review.append(entry)
+    return {"approved": approved, "needs_review": needs_review}
 
 
 @app.post("/api/patterns/{pattern_id}/discard")
@@ -394,6 +426,14 @@ def index():
     background: #ece3d6; padding: 2px 6px; border-radius: 3px; font-family: monospace; font-size: 11.5px;
   }
   .discovery-section { margin-bottom: 28px; padding-bottom: 20px; border-bottom: 2px solid #c9b8a3; }
+  .tabbar { display: flex; gap: 6px; margin-bottom: 18px; border-bottom: 2px solid #c9b8a3; }
+  .tab-btn {
+    font-family: 'IBM Plex Mono', monospace; font-size: 13px; font-weight: 600; color: #8a6a4e;
+    background: none; border: none; border-bottom: 3px solid transparent; padding: 8px 14px; margin-bottom: -2px;
+    cursor: pointer;
+  }
+  .tab-btn.active { color: #5c3a20; border-bottom-color: #5c3a20; }
+  .tab-btn:hover { color: #5c3a20; }
   .theme-card { background: #fffdf8; border: 1.5px solid #c9b8a3; border-radius: 10px; padding: 14px 16px; margin-bottom: 10px; }
   .theme-card.picked { border-color: #1c5a3d; }
   .theme-city { font-family: monospace; font-size: 10px; text-transform: uppercase; color: #8a6a4e; letter-spacing: 0.05em; }
@@ -419,48 +459,76 @@ def index():
 <body>
 <h1>Pattern review</h1>
 
-<div class="discovery-section">
-  <h1 style="font-size:16px;">Discovery &mdash; what's being talked about</h1>
-  <div class="howto">
-    <div class="step"><b>To find new candidate themes</b> (run weekly, not daily):</div>
-    <div class="step">1. Open a terminal, go to <code>/Users/souravbiswas/Downloads/elara</code></div>
-    <div class="step">2. Run: <code>.venv/bin/python3 -m patterns.discover</code></div>
-    <div class="step">3. Come back and reload this page</div>
-    <div class="step">4. Pick the themes worth looking into (free, no cost), skip the rest</div>
-    <div class="step">5. Click "Run Seeder on Picked Themes" below &mdash; this is the step that spends Serper+Claude tokens, only runs what you picked</div>
-  </div>
-  <!-- Split by theme_type, not one flat mixed list — these two never
-       come from the same discover.py run (recurring patterns: discover.py
-       / discover.py patterns; viral moments: discover.py viral) and
-       nothing auto-clears an old run's unresolved themes, so a flat list
-       made it look like an unrelated viral item from a completely
-       different neighborhood/run had somehow shown up as part of a
-       pattern-specific review. -->
-  <h2 style="font-size:13px; color:#5c3a20; margin:18px 0 6px;">Recurring patterns</h2>
-  <div id="patternDiscoveryList" class="empty">Loading...</div>
-  <h2 style="font-size:13px; color:#5c3a20; margin:22px 0 6px;">Viral moments</h2>
-  <div id="viralDiscoveryList" class="empty">Loading...</div>
-  <button class="synth-btn" id="seederBtn" onclick="runSeeder()">Run Seeder on Picked Themes (spends tokens)</button>
-  <div class="synth-log" id="seederLog"></div>
+<div class="tabbar">
+  <button class="tab-btn active" id="tabBtnStory" onclick="switchTab('story')">📖 Story News</button>
+  <button class="tab-btn" id="tabBtnViral" onclick="switchTab('viral')">🔥 Viral Posts</button>
 </div>
-<div class="legend">
-  <span class="gloss-tag incident">incident</span> a dated occurrence — real evidence &nbsp;
-  <span class="gloss-tag">background</span> describes the place, not an event &nbsp;
-  <span class="gloss-tag future">future</span> a planned project, not something that recurred &nbsp;
-  <span class="gloss-tag">opinion</span> a community reaction, not confirmed fact &nbsp;
-  <span class="gloss-tag unrelated">unrelated</span> probably noise<br>
-  These are Claude's read of what each snippet <i>is</i>, not a verdict on the story — you decide that.
-  Use Exclude to drop a snippet as noise, or Move to send it to a different/new storyline.
-</div>
-<div id="list" class="empty">Loading...</div>
 
-<div class="synth-section">
-  <button class="synth-btn" id="synthBtn" onclick="runSynthesis()">Run Synthesis (approved patterns only — spends Claude tokens)</button>
-  <div class="synth-log" id="synthLog"></div>
+<div id="tabStory" class="tab-panel">
+  <div class="discovery-section">
+    <h1 style="font-size:16px;">Discovery &mdash; what's being talked about</h1>
+    <div class="howto">
+      <div class="step"><b>To find new candidate themes</b> (run weekly, not daily):</div>
+      <div class="step">1. Open a terminal, go to <code>/Users/souravbiswas/Downloads/elara</code></div>
+      <div class="step">2. Run: <code>.venv/bin/python3 -m patterns.discover patterns [city_id]</code></div>
+      <div class="step">3. Come back and reload this page</div>
+      <div class="step">4. Pick the themes worth looking into (free, no cost), skip the rest</div>
+      <div class="step">5. Click "Run Seeder on Picked Themes" below &mdash; this is the step that spends Serper+Claude tokens, only runs what you picked</div>
+    </div>
+    <div id="patternDiscoveryList" class="empty">Loading...</div>
+    <button class="synth-btn" id="seederBtn" onclick="runSeeder()">Run Seeder on Picked Themes (spends tokens)</button>
+    <div class="synth-log" id="seederLog"></div>
+  </div>
+  <div class="legend">
+    <span class="gloss-tag incident">incident</span> a dated occurrence — real evidence &nbsp;
+    <span class="gloss-tag">background</span> describes the place, not an event &nbsp;
+    <span class="gloss-tag future">future</span> a planned project, not something that recurred &nbsp;
+    <span class="gloss-tag">opinion</span> a community reaction, not confirmed fact &nbsp;
+    <span class="gloss-tag unrelated">unrelated</span> probably noise<br>
+    These are Claude's read of what each snippet <i>is</i>, not a verdict on the story — you decide that.
+    Use Exclude to drop a snippet as noise, or Move to send it to a different/new storyline.
+  </div>
+  <div class="synth-section">
+    <button class="synth-btn" id="autoApproveBtn" onclick="runAutoApprove()">Auto-Approve High-Confidence Patterns (free — no tokens spent)</button>
+    <div class="synth-log" id="autoApproveLog"></div>
+  </div>
+  <div id="list" class="empty">Loading...</div>
+  <div class="synth-section">
+    <button class="synth-btn" id="synthBtn" onclick="runSynthesis()">Run Synthesis (approved patterns only — spends Claude tokens)</button>
+    <div class="synth-log" id="synthLog"></div>
+  </div>
+</div>
+
+<div id="tabViral" class="tab-panel" hidden>
+  <div class="discovery-section">
+    <h1 style="font-size:16px;">Viral moments &mdash; what's going viral right now</h1>
+    <div class="howto">
+      <div class="step"><b>To find new viral candidates</b> (run 2x/week, not daily):</div>
+      <div class="step">1. Open a terminal, go to <code>/Users/souravbiswas/Downloads/elara</code></div>
+      <div class="step">2. Run: <code>.venv/bin/python3 -m patterns.discover viral [city_id]</code></div>
+      <div class="step">3. Come back and reload this page</div>
+      <div class="step">4. Pick what's worth featuring (free, no cost), skip the rest</div>
+      <div class="step">5. No seeder/synthesis for viral &mdash; a picked theme gets populated into the app by hand (see CONTENT_RULES.md). Picked items older than 7 days auto-remove themselves.</div>
+    </div>
+    <div id="viralDiscoveryList" class="empty">Loading...</div>
+  </div>
 </div>
 
 <script>
 function escAttr(s) { return (s||'').replace(/'/g, "&#39;").replace(/"/g, "&quot;"); }
+
+function switchTab(name) {
+  document.getElementById('tabStory').hidden = name !== 'story';
+  document.getElementById('tabViral').hidden = name !== 'viral';
+  document.getElementById('tabBtnStory').classList.toggle('active', name === 'story');
+  document.getElementById('tabBtnViral').classList.toggle('active', name === 'viral');
+  try { localStorage.setItem('patternReviewTab', name); } catch {}
+}
+(function restoreTab() {
+  let saved = 'story';
+  try { saved = localStorage.getItem('patternReviewTab') || 'story'; } catch {}
+  if (saved === 'viral') switchTab('viral');
+})();
 
 function renderThemeCard(t) {
   const place = t.neighborhood ? `${t.neighborhood.replace(/_/g,' ')}, ${t.city}` : t.city;
@@ -647,6 +715,26 @@ async function runSynthesis() {
     logEl.innerHTML = `<div class="entry failed">Request failed: ${err}</div>`;
   }
   btn.disabled = false; btn.textContent = 'Run Synthesis (approved patterns only — spends Claude tokens)';
+  load();
+}
+async function runAutoApprove() {
+  const btn = document.getElementById('autoApproveBtn');
+  const logEl = document.getElementById('autoApproveLog');
+  btn.disabled = true; btn.textContent = 'Running...';
+  logEl.innerHTML = '';
+  try {
+    const res = await fetch('/api/patterns/auto-approve', { method: 'POST' });
+    const data = await res.json();
+    logEl.innerHTML = `
+      <div class="entry ok">Auto-approved ${data.approved.length} pattern(s)</div>
+      ${data.approved.map(e => `<div class="entry ok">&check; ${e.place_label} (incidents=${e.incident_count}, sources=${e.distinct_sources}, months=${e.distinct_months})</div>`).join('')}
+      ${data.needs_review.length > 0 ? `<div class="entry">Left ${data.needs_review.length} for manual review:</div>` : ''}
+      ${data.needs_review.map(e => `<div class="entry">&mdash; ${e.place_label} (incidents=${e.incident_count}, sources=${e.distinct_sources}, months=${e.distinct_months})</div>`).join('')}
+    `;
+  } catch (err) {
+    logEl.innerHTML = `<div class="entry failed">Request failed: ${err}</div>`;
+  }
+  btn.disabled = false; btn.textContent = 'Auto-Approve High-Confidence Patterns (free — no tokens spent)';
   load();
 }
 loadDiscovery();

@@ -168,3 +168,47 @@ def has_new_snippets(existing_pattern: dict, new_snippets: list[Snippet]) -> boo
     and for has_new_episode on an approved one."""
     old_links = {s.get("link") for s in (existing_pattern.get("raw_snippets") or [])}
     return any(s.link not in old_links for s in new_snippets)
+
+
+# Auto-approve confidence rule, discussed and verified against the real
+# 69-pattern pending Bangalore batch before building (84% cleared it; the
+# 16% that didn't were genuine problems — generic neighborhood-vibe themes
+# with thin or zero dated evidence, not borderline-but-fine cases). Only
+# ever used to AUTO-APPROVE, never to auto-discard — a pattern that fails
+# this just stays 'pending' for a human, same as today. "Source and
+# date... that will decide to keep it or discard it" (the user's own
+# words on what actually matters here) is exactly what this scores.
+PATTERN_CONFIDENCE_MIN_INCIDENTS = 3
+PATTERN_CONFIDENCE_MIN_SOURCES = 2
+PATTERN_CONFIDENCE_MIN_MONTHS = 2
+
+
+def score_pattern_confidence(pattern: dict) -> dict:
+    """Returns {incident_count, distinct_sources, distinct_months,
+    qualifies}. Only counts snippets gloss already tagged 'incident' —
+    the one tag that means a dated, specific, real occurrence (not
+    background/opinion/future/unrelated noise, which is 58% of raw
+    snippet volume on average — see CONTENT_RULES.md). distinct_sources
+    is domain diversity among those incidents (independent corroboration,
+    same principle discover.py's viral prompt already uses). distinct_
+    months is year-month granularity, not exact day — a tight cluster of
+    distinct incidents within one month still proves real recurrence; this
+    isn't demanding the pattern span years, just that it demonstrably
+    happened more than once."""
+    incidents = [
+        s for s in (pattern.get("raw_snippets") or [])
+        if (s.get("gloss") or {}).get("tag") == "incident"
+    ]
+    sources = {s.get("domain") for s in incidents if s.get("domain")}
+    months = {s["parsed_date"][:7] for s in incidents if s.get("parsed_date")}
+    qualifies = (
+        len(incidents) >= PATTERN_CONFIDENCE_MIN_INCIDENTS
+        and len(sources) >= PATTERN_CONFIDENCE_MIN_SOURCES
+        and len(months) >= PATTERN_CONFIDENCE_MIN_MONTHS
+    )
+    return {
+        "incident_count": len(incidents),
+        "distinct_sources": len(sources),
+        "distinct_months": len(months),
+        "qualifies": qualifies,
+    }
