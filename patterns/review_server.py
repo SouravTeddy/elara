@@ -24,7 +24,7 @@ from pydantic import BaseModel
 import anthropic
 
 from db.supabase_client import get_supabase_client
-from patterns.match import compute_match_key
+from patterns.match import compute_match_key, group_duplicate_themes
 from patterns.run_synthesis import run_synthesis_for_approved
 from patterns.collect import collect_for_place
 from patterns.discover import load_city_neighborhoods
@@ -224,26 +224,72 @@ def run_seeder_on_picked():
     needs no fix here, but a neighborhood one does). Folding the
     neighborhood name into the search label — and passing the real
     neighborhood id through instead of a hardcoded None — fixes both the
-    search scope and the resulting city_patterns row's own metadata."""
+    search scope and the resulting city_patterns row's own metadata.
+
+    Hard blocker (CONTENT_RULES.md): viral-moment themes must never reach
+    this — they have no seeder step by design, and running the confirm
+    search + Claude gloss against a one-off viral headline is pure wasted
+    spend. Scoped at the query itself (theme_type filter below) *and*
+    re-checked inside the loop — if that filter is ever changed or
+    bypassed, this fails loudly instead of silently burning tokens.
+
+    Within-batch duplicate merge (CONTENT_RULES.md): two picked themes in
+    the same neighborhood that are really the same underlying issue,
+    reworded (patterns.match.group_duplicate_themes), get seeded once
+    under the better-evidenced theme's label, with both themes' discovery-
+    stage source_results combined and fed into collect_for_place — so
+    Claude's gloss sees the combined evidence instead of each theme's
+    evidence being seeded (and reviewed) as if it were a separate pattern.
+    """
     if supabase is None:
         raise HTTPException(500, "No Supabase client configured")
     picked = (
         supabase.table("city_discovery_themes")
         .select("*")
         .eq("status", "picked")
+        .eq("theme_type", "recurring_pattern")
+        .order("created_at")
         .execute()
         .data
     )
     api_key = os.environ["SERPER_API_KEY"]
     log = []
-    for theme in picked:
-        neighborhood_id = theme.get("neighborhood")
-        neighborhood_name = _neighborhood_name(theme["city"], neighborhood_id) if neighborhood_id else None
-        search_label = f"{theme['theme_label']}, {neighborhood_name}" if neighborhood_name else theme["theme_label"]
-        entry = collect_for_place(supabase, _claude_client, api_key, theme["city"], neighborhood_id, search_label)
-        supabase.table("city_discovery_themes").update({
-            "status": "seeded", "seeded_pattern_id": entry["pattern_id"], "updated_at": "now()",
-        }).eq("id", theme["id"]).execute()
+    for group in group_duplicate_themes(picked):
+        for t in group:
+            if t["theme_type"] != "recurring_pattern":
+                raise RuntimeError(
+                    f"Hard blocker tripped: non-pattern theme {t['id']} ({t['theme_type']}) "
+                    "reached run_seeder_on_picked — this must never happen."
+                )
+
+        primary, *others = sorted(
+            group,
+            key=lambda t: (-len(t.get("source_results") or []), t["created_at"]),
+        )
+
+        neighborhood_id = primary.get("neighborhood")
+        neighborhood_name = _neighborhood_name(primary["city"], neighborhood_id) if neighborhood_id else None
+        search_label = f"{primary['theme_label']}, {neighborhood_name}" if neighborhood_name else primary["theme_label"]
+
+        seen_links = {s.get("link") for s in (primary.get("source_results") or [])}
+        combined_extra = list(primary.get("source_results") or [])
+        for other in others:
+            for s in (other.get("source_results") or []):
+                if s.get("link") and s["link"] not in seen_links:
+                    combined_extra.append(s)
+                    seen_links.add(s["link"])
+
+        entry = collect_for_place(
+            supabase, _claude_client, api_key, primary["city"], neighborhood_id, search_label,
+            extra_source_results=combined_extra,
+        )
+        if others:
+            entry["merged_with"] = [o["theme_label"] for o in others]
+
+        for t in group:
+            supabase.table("city_discovery_themes").update({
+                "status": "seeded", "seeded_pattern_id": entry["pattern_id"], "updated_at": "now()",
+            }).eq("id", t["id"]).execute()
         log.append(entry)
     return {"log": log}
 
@@ -270,17 +316,17 @@ def index():
   .place { font-weight: 600; font-size: 15px; color: #5c3a20; }
   .meta { font-family: monospace; font-size: 11px; color: #8a6a4e; margin: 2px 0 10px; }
   .snippet { font-size: 12.5px; color: #4a3222; border-left: 2px solid #ece3d6; padding: 6px 0 6px 10px; margin-bottom: 6px; }
-  .snippet.tag-incident { border-left-color: #1c5a3d; }
-  .snippet.tag-future, .snippet.tag-unrelated { opacity: 0.55; }
-  .snippet b { color: #5c3a20; }
-  .gloss { display: flex; align-items: baseline; gap: 6px; margin-top: 3px; }
+  .snippet-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 2px; }
+  .snippet-date { font-family: monospace; font-weight: 700; font-size: 11.5px; color: #1c5a3d; flex: none; }
+  .snippet-date.unknown { color: #a3a39a; font-weight: 400; font-style: italic; }
+  .snippet-domain { color: #5c3a20; }
+  .snippet-title { font-weight: 600; }
+  .snippet-text { color: #6b5540; }
   .gloss-tag {
     font-family: monospace; font-size: 9px; text-transform: uppercase; padding: 1px 5px; border-radius: 3px;
     background: #ece3d6; color: #8a6a4e; flex: none;
   }
-  .gloss-tag.incident { background: #e6f2ea; color: #1c5a3d; }
-  .gloss-tag.future, .gloss-tag.unrelated { background: #fdeee5; color: #a34a1f; }
-  .gloss-note { font-size: 11.5px; color: #8a6a4e; font-style: italic; }
+  .gloss-tag.opinion { background: #fdeee5; color: #a34a1f; }
   .snippet-actions { margin-top: 4px; display: flex; gap: 6px; align-items: center; }
   .snippet-actions button { font-size: 10px; padding: 3px 8px; margin: 0; }
   .snippet-actions input { font-size: 10px; padding: 3px 6px; border: 1px solid #c9b8a3; border-radius: 3px; width: 140px; }
@@ -452,23 +498,50 @@ async function runSeeder() {
   load();
 }
 
+function formatSnippetDate(s) {
+  if (s.parsed_date) {
+    const d = new Date(s.parsed_date + 'T00:00:00Z');
+    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  }
+  return null;
+}
+
 async function load() {
   const res = await fetch('/api/patterns');
   const data = await res.json();
   const all = [...data.needs_rereview.map(p => ({...p, _rereview: true})), ...data.pending];
   const list = document.getElementById('list');
   if (all.length === 0) { list.innerHTML = '<p class="empty">Nothing to review.</p>'; return; }
-  list.innerHTML = all.map(p => `
+  list.innerHTML = all.map(p => {
+    // What decides keep/discard here is the source and the date, not
+    // Claude's gloss category — "unrelated" is the one tag worth hiding
+    // outright (never useful to review), everything else shows, newest
+    // first, undated snippets pushed to the bottom since they can't be
+    // placed on the timeline at all.
+    const visible = (p.raw_snippets || []).filter(s => (s.gloss?.tag) !== 'unrelated');
+    const hiddenCount = (p.raw_snippets || []).length - visible.length;
+    const sorted = [...visible].sort((a, b) => {
+      if (!a.parsed_date && !b.parsed_date) return 0;
+      if (!a.parsed_date) return 1;
+      if (!b.parsed_date) return -1;
+      return b.parsed_date.localeCompare(a.parsed_date);
+    });
+    return `
     <div class="card ${p._rereview ? 'rereview' : ''}">
       ${p._rereview ? '<div class="rereview-tag">Previously discarded — new evidence found</div>' : ''}
       <div class="place">${p.place_label} &middot; ${p.city}</div>
-      <div class="meta">${(p.raw_snippets||[]).length} snippets collected</div>
-      <div class="snippets">${(p.raw_snippets||[]).map(s => {
-        const g = s.gloss;
-        const tag = g ? g.tag : null;
-        return `<div class="snippet ${tag ? 'tag-'+tag : ''}">
-          <b>${s.domain}</b>: ${s.title}<br>${s.snippet||''}
-          ${g ? `<div class="gloss"><span class="gloss-tag ${tag}">${tag}</span><span class="gloss-note">${g.note}</span></div>` : ''}
+      <div class="meta">${sorted.length} snippets${hiddenCount > 0 ? ` &middot; ${hiddenCount} unrelated hidden` : ''}</div>
+      <div class="snippets">${sorted.map(s => {
+        const isOpinion = s.gloss?.tag === 'opinion';
+        const dateLabel = formatSnippetDate(s);
+        return `<div class="snippet">
+          <div class="snippet-head">
+            <span class="snippet-date ${dateLabel ? '' : 'unknown'}">${dateLabel || 'date unknown'}</span>
+            <b class="snippet-domain">${s.domain}</b>
+            ${isOpinion ? '<span class="gloss-tag opinion">opinion</span>' : ''}
+          </div>
+          <div class="snippet-title">${s.title}</div>
+          <div class="snippet-text">${s.snippet||''}</div>
           <div class="snippet-actions">
             <button class="exclude-btn" onclick="excludeSnippet('${p.id}', '${escAttr(s.link)}')">Exclude</button>
             <input type="text" placeholder="move to place..." id="move-${p.id}-${escAttr(s.link).replace(/[^a-zA-Z0-9]/g,'')}">
@@ -479,7 +552,8 @@ async function load() {
       <button class="approve" onclick="act('${p.id}','approve')">Approve</button>
       <button class="discard" onclick="act('${p.id}','discard')">Discard</button>
     </div>
-  `).join('');
+  `;
+  }).join('');
 }
 async function act(id, action) {
   await fetch(`/api/patterns/${id}/${action}`, { method: 'POST' });

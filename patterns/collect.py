@@ -38,16 +38,25 @@ PLACES = [
 ]
 
 
-def collect_for_place(supabase, claude, api_key: str, city: str, neighborhood: str | None, label: str) -> dict:
+def collect_for_place(supabase, claude, api_key: str, city: str, neighborhood: str | None, label: str, extra_source_results: list[dict] | None = None) -> dict:
     """Runs the full search+gloss+match+write cycle for one place. Returns
     a small log entry describing what happened, same shape whether called
-    from the PLACES loop or from a picked discovery theme."""
+    from the PLACES loop or from a picked discovery theme.
+
+    extra_source_results: discovery-stage source_results (patterns/discover.py's
+    shape — title/link/snippet/domain/query/date) to fold in alongside this
+    call's own fresh search, deduped by link. Used when the review-server
+    seeder merges two near-duplicate discovery themes into one seed call —
+    without this, the discovery stage's own evidence would otherwise be
+    thrown away entirely at seed time, and Claude would only see whatever
+    the fresh confirm-search happens to re-find on its own."""
     entry = {"place_label": label, "city": city}
     snippets = collect_snippets(label, city, api_key)
     entry["snippet_count"] = len(snippets)
 
     now = datetime.now(timezone.utc)
     raw_snippets_payload = []
+    seen_links = set()
     for s in snippets:
         # Pre-parsed into a real date here, in Python, rather than handed
         # to Claude as a raw "1 month ago" string — relative-date
@@ -62,6 +71,22 @@ def collect_for_place(supabase, claude, api_key: str, city: str, neighborhood: s
             "search_date": s.date,  # raw display string, kept for audit/review
             "parsed_date": parsed.date().isoformat() if parsed else None,
         })
+        seen_links.add(s.link)
+    merged_extra_count = 0
+    for s in (extra_source_results or []):
+        link = s.get("link")
+        if not link or link in seen_links:
+            continue
+        parsed = parse_result_date(s.get("date"), now=now)
+        raw_snippets_payload.append({
+            "title": s.get("title"), "link": link, "snippet": s.get("snippet"),
+            "domain": s.get("domain"), "query": s.get("query"),
+            "search_date": s.get("date"),
+            "parsed_date": parsed.date().isoformat() if parsed else None,
+        })
+        seen_links.add(link)
+        merged_extra_count += 1
+    entry["merged_extra_count"] = merged_extra_count
     # Per-snippet classification for the reviewer (incident/background/
     # future/opinion/unrelated) — an aid, not a judgment on the pattern
     # itself; merged onto each snippet dict as "gloss".
