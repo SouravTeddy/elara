@@ -32,14 +32,12 @@ viral pin.** Rationale: for the same underlying story, the viral
 treatment drives more engagement than a plain news pin, so there's no
 reason to keep both on the map.
 
-- This check is currently **manual** — there's no automated detector for
-  city_events overlap yet (unlike rule 2's `live_viral.py`, which only
-  checks against other viral pins). When populating a picked viral theme,
-  eyeball whether the same story already has a regular pin on the map and
-  delete it if so.
-- Future automation note: the same link-overlap approach as
-  `find_live_duplicate()` in `patterns/live_viral.py` could be extended to
-  check `city_events` rows (e.g. by `dedupe_key` source links) and surface
-  a second flag — "removes live news pin: ..." — on the review card, so
-  the removal becomes a reviewed decision instead of an easy-to-forget
-  manual step.
+- The *pick* is the one manual decision in this rule — picking a theme is
+  still an explicit human click, same as every other theme. But once
+  picked, the news-pin removal itself is **automatic**, not a reviewed
+  step: `patterns/news_overlap.py`'s `find_overlapping_news_events()` runs
+  inside `POST /api/discovery/{id}/pick`, matches `city_events` rows by
+  canonical `source_url` or (same-neighborhood only) headline word-overlap
+  against the theme's label, and deletes every match immediately. The
+  review page shows an alert listing what got removed so it's visible,
+  never silent, but there's no separate confirmation step before deletion.
