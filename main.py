@@ -1,6 +1,7 @@
 from __future__ import annotations
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -381,9 +382,50 @@ COST_LADDER = [20, 200, 1000, 4000, 10000, 20000]
 
 # Generous but bounded — a real person reading pins can't realistically
 # exceed this; a script hammering /track can't get unlimited points by
-# spamming point_earned events past this rate, since points earned beyond
-# it are simply rejected rather than recorded.
+# spamming point-granting events past this rate, since events earned beyond
+# it are simply rejected rather than recorded. Applied to every event_type
+# that awards points via /track (see _track_rate_limited and its call sites
+# below) — this used to only guard point_earned, which left share_news,
+# pattern_upvote, and share_pattern free to farm at any rate as long as
+# each call used a fresh story_id/pattern_id to dodge the per-item unique
+# index. A per-item dedup stops a device re-claiming the SAME item; this
+# rate limit is what actually bounds how many DIFFERENT (real or fake)
+# items one device can claim per minute.
 MAX_POINT_EVENTS_PER_MINUTE = 20
+
+
+def _track_rate_limited(supabase, device_id: str, event_type: str) -> bool:
+    one_min_ago = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    recent = (
+        supabase.table("app_events")
+        .select("id", count="exact")
+        .eq("device_id", device_id)
+        .eq("event_type", event_type)
+        .gte("created_at", one_min_ago)
+        .execute()
+    )
+    return (recent.count or 0) >= MAX_POINT_EVENTS_PER_MINUTE
+
+
+# In-memory, per-process sliding-window limiter for endpoints that aren't
+# keyed by an app_events row (so _track_rate_limited's DB-backed approach
+# doesn't apply) — /migrate and /referral. Fine for this single-instance
+# deployment (see Procfile: one `uvicorn main:app` process); resets on
+# restart/redeploy, which just means a fresh window, not an exploitable gap,
+# since a redeploy isn't something an attacker controls.
+_rate_limit_buckets: dict[str, list[float]] = {}
+
+
+def _ip_rate_limited(key: str, max_per_window: int, window_seconds: int) -> bool:
+    now = time.monotonic()
+    bucket = _rate_limit_buckets.setdefault(key, [])
+    cutoff = now - window_seconds
+    while bucket and bucket[0] < cutoff:
+        bucket.pop(0)
+    if len(bucket) >= max_per_window:
+        return True
+    bucket.append(now)
+    return False
 
 _KNOWN_EVENT_TYPES = {
     "session_start", "point_earned", "city_unlock", "feedback_click", "about_us_click",
@@ -443,13 +485,24 @@ def _referral_credits_count(supabase, device_id: str) -> int:
 
 
 @app.post("/migrate")
-def migrate_local_state(req: MigrateRequest) -> dict:
+def migrate_local_state(req: MigrateRequest, request: Request) -> dict:
     """One-time import of a device's pre-existing localStorage points into
     the server record. Only works while the server has no row for this
     device yet — once it exists, this is a no-op, so calling it again can't
     be used to reset/inflate a device's balance. Also doubles as the
     "check in on launch" call every device already makes, so this is where
     referral_credits_count rides along too."""
+    # device_id is entirely client-supplied with no identity proof behind
+    # it — without this, a script could loop with a fresh random device_id
+    # every call and mint unlimited brand-new accounts, each instantly
+    # getting up to COST_LADDER[-1] points and every city unlocked for
+    # free (the existing-device check below only stops re-running this for
+    # the SAME device, not a flood of new ones). IP-based since there's
+    # nothing else to key on here; generous enough for a real household
+    # setting up several devices behind one NAT.
+    if _ip_rate_limited(f"migrate:{request.client.host if request.client else 'unknown'}", max_per_window=10, window_seconds=3600):
+        return {"status": "rejected", "reason": "rate_limited", "points": 0, "unlocked_count": 0, "referral_credits_count": 0}
+
     supabase = get_supabase_client()
     if supabase is None:
         return {"status": "skipped", "points": req.points, "unlocked_count": req.unlocked_count, "referral_credits_count": 0}
@@ -529,16 +582,7 @@ def track_event(event: TrackEvent) -> dict:
     unlocked_count = row["unlocked_count"]
 
     if event.event_type == "point_earned":
-        one_min_ago = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
-        recent = (
-            supabase.table("app_events")
-            .select("id", count="exact")
-            .eq("device_id", event.device_id)
-            .eq("event_type", "point_earned")
-            .gte("created_at", one_min_ago)
-            .execute()
-        )
-        if (recent.count or 0) >= MAX_POINT_EVENTS_PER_MINUTE:
+        if _track_rate_limited(supabase, event.device_id, "point_earned"):
             return {"status": "rejected", "reason": "rate_limited", "points": points, "unlocked_count": unlocked_count}
         points += 1
 
@@ -567,6 +611,16 @@ def track_event(event: TrackEvent) -> dict:
         story_id = event.metadata.get("story_id")
         if not story_id:
             return {"status": "rejected", "reason": "missing_story_id", "points": points, "unlocked_count": unlocked_count}
+        # The per-(device, story) unique index below only stops a device
+        # re-claiming the SAME story; nothing previously stopped a script
+        # from looping with a fresh/fake story_id every call for unlimited
+        # points. Two defenses: real-story check, plus a rate limit that
+        # bounds how many DIFFERENT (real or fake) stories one device can
+        # claim per minute even if it keeps inventing new ids.
+        if _track_rate_limited(supabase, event.device_id, "share_news"):
+            return {"status": "rejected", "reason": "rate_limited", "points": points, "unlocked_count": unlocked_count}
+        if not _fetch_story(story_id):
+            return {"status": "rejected", "reason": "unknown_story_id", "points": points, "unlocked_count": unlocked_count}
         try:
             supabase.table("app_events").insert({
                 "device_id": event.device_id,
@@ -602,6 +656,16 @@ def track_event(event: TrackEvent) -> dict:
         pattern_id = event.metadata.get("pattern_id")
         if not pattern_id:
             return {"status": "rejected", "reason": "missing_pattern_id", "points": points, "unlocked_count": unlocked_count}
+        # Same reasoning as share_news above — bounds how many fake
+        # pattern_ids one device can farm per minute even without the
+        # unique index catching a repeat. NOTE: unlike share_news, there's
+        # no real-pattern existence check here — the frontend's hand-copied
+        # pattern pins use slug ids (e.g. 'pt-agara') that don't match
+        # city_patterns' real UUID ids, so a strict check would reject
+        # every legitimate upvote too. Flagged separately; needs an id
+        # reconciliation before that check can be safely added.
+        if _track_rate_limited(supabase, event.device_id, "pattern_upvote"):
+            return {"status": "rejected", "reason": "rate_limited", "points": points, "unlocked_count": unlocked_count}
         try:
             supabase.table("app_events").insert({
                 "device_id": event.device_id,
@@ -646,6 +710,8 @@ def track_event(event: TrackEvent) -> dict:
         pattern_id = event.metadata.get("pattern_id")
         if not pattern_id:
             return {"status": "rejected", "reason": "missing_pattern_id", "points": points, "unlocked_count": unlocked_count}
+        if _track_rate_limited(supabase, event.device_id, "share_pattern"):
+            return {"status": "rejected", "reason": "rate_limited", "points": points, "unlocked_count": unlocked_count}
         try:
             supabase.table("app_events").insert({
                 "device_id": event.device_id,
@@ -700,7 +766,7 @@ class ReferralRequest(BaseModel):
 
 
 @app.post("/referral")
-def credit_referral(req: ReferralRequest) -> dict:
+def credit_referral(req: ReferralRequest, request: Request) -> dict:
     """Called once by a NEW visitor's device when it opens the app via
     someone else's share link (?ref=<referrer_device_id>) — credits BOTH
     the referrer AND the caller (mutual, +50 each), which is why this
@@ -719,6 +785,28 @@ def credit_referral(req: ReferralRequest) -> dict:
     if req.referred_device_id == req.referrer_device_id:
         return {"status": "rejected", "reason": "self_referral"}
 
+    # Both device_ids are entirely client-supplied — without rate limiting,
+    # a script controlling both ends (its own referrer_device_id, plus a
+    # fresh random referred_device_id every call) could loop this for
+    # unbounded +50s, since the per-referred-device dedup below only stops
+    # re-claiming the SAME fake id, not minting new ones. Two keys: IP
+    # (catches bulk scripting from one source) and referrer_device_id
+    # (catches the same target account being farmed from multiple IPs).
+    client_ip = request.client.host if request.client else "unknown"
+    if _ip_rate_limited(f"referral_ip:{client_ip}", max_per_window=20, window_seconds=3600):
+        return {"status": "rejected", "reason": "rate_limited"}
+    if _ip_rate_limited(f"referral_referrer:{req.referrer_device_id}", max_per_window=20, window_seconds=3600):
+        return {"status": "rejected", "reason": "rate_limited"}
+
+    # NOTE: deliberately NOT requiring the referred device to already have
+    # an app_users row — checked the frontend's boot order first: the
+    # referral-capture IIFE (prototype/index.html, "Capture ?ref=... on
+    # load") fires immediately on script parse, before /migrate ever runs
+    # for this device. A brand-new visitor arriving via a referral link
+    # has NO prior footprint by definition, and _get_user_row below already
+    # handles that correctly (defaults to 0/0, then upserts a fresh row) —
+    # an existence check here would reject every real referral, not just
+    # fake ones.
     already_credited = (
         supabase.table("app_events")
         .select("id", count="exact")
