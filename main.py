@@ -387,7 +387,7 @@ MAX_POINT_EVENTS_PER_MINUTE = 20
 
 _KNOWN_EVENT_TYPES = {
     "session_start", "point_earned", "city_unlock", "feedback_click", "about_us_click",
-    "share_app_click", "share_news", "city_switch", "x_follow_claim",
+    "share_app_click", "share_news", "city_switch",
     # Broader interaction coverage — none of these award points or touch
     # points/unlocked_count, they're pure analytics rows (see the plain
     # else-branch at the bottom of track_event, which just inserts and
@@ -396,7 +396,7 @@ _KNOWN_EVENT_TYPES = {
     "story_open", "source_click", "topic_filter_toggle", "near_me_used",
     "points_panel_open", "unlock_cta_click", "menu_open",
     "copy_app_link_click", "privacy_click", "terms_click", "onboarding_city_selected",
-    "delete_data_click", "x_follow_banner_dismiss",
+    "delete_data_click",
     "pattern_upvote", "share_pattern",
     # Pattern-pin equivalents of story_open/source_click above — same pure
     # analytics coverage a regular news sheet already gets, just scoped to
@@ -406,7 +406,6 @@ _KNOWN_EVENT_TYPES = {
 
 SHARE_NEWS_POINTS = 10
 REFERRAL_POINTS = 50
-X_FOLLOW_CLAIM_POINTS = 2000
 PATTERN_UPVOTE_POINTS = 5
 
 
@@ -580,52 +579,6 @@ def track_event(event: TrackEvent) -> dict:
                 return {"status": "rejected", "reason": "already_shared", "points": points, "unlocked_count": unlocked_count}
             raise
         points += SHARE_NEWS_POINTS
-        user_row = {
-            "device_id": event.device_id,
-            "points": points,
-            "unlocked_count": unlocked_count,
-            "last_seen": datetime.now(timezone.utc).isoformat(),
-            "status": "active",
-        }
-        if event.city is not None:
-            user_row["city"] = event.city
-        if event.platform:
-            user_row["platform"] = event.platform
-        supabase.table("app_users").upsert(user_row, on_conflict="device_id").execute()
-        return {"status": "ok", "points": points, "unlocked_count": unlocked_count}
-
-    elif event.event_type == "x_follow_claim":
-        # +2,000, once ever per device — same atomic insert-first pattern
-        # as share_news above (see that comment for why check-then-insert
-        # is unsafe): the unique index on (device_id) WHERE event_type=
-        # 'x_follow_claim' (db/migrations/004_add_x_follow_claim_dedup.sql)
-        # is what actually enforces "once", not application logic. There's
-        # no server-side way to confirm the follow itself really happened —
-        # this only guarantees a given device can't claim the reward twice.
-        #
-        # Manual revert workflow (for a claim found to be fake, e.g. cross-
-        # checked against the real X follower list):
-        #   1. UPDATE app_users SET points = points - 2000 WHERE device_id = '<id>';
-        #   2. Leave the app_events row in place to permanently block a
-        #      re-claim from that device, OR delete it
-        #      (DELETE FROM app_events WHERE device_id = '<id>' AND
-        #      event_type = 'x_follow_claim') to let them claim again later
-        #      if they genuinely follow afterward — the frontend's own
-        #      "claimed" flag lives in that device's localStorage, not the
-        #      database, so clearing it there doesn't touch this, and the
-        #      next /track('x_follow_claim') call from that device is all
-        #      that's needed to re-sync its local flag once it fires again.
-        try:
-            supabase.table("app_events").insert({
-                "device_id": event.device_id,
-                "event_type": "x_follow_claim",
-                "metadata": event.metadata,
-            }).execute()
-        except APIError as e:
-            if e.code == "23505":
-                return {"status": "rejected", "reason": "already_claimed", "points": points, "unlocked_count": unlocked_count}
-            raise
-        points += X_FOLLOW_CLAIM_POINTS
         user_row = {
             "device_id": event.device_id,
             "points": points,
