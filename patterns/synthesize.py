@@ -76,12 +76,46 @@ def _build_user_prompt(place_label: str, city: str, snippets: list[dict]) -> str
     return "\n".join(lines)
 
 
+def base_max_tokens(snippets: list[dict]) -> int:
+    """Shared by the synchronous and batch paths so a retry tier's budget
+    (mult * this) means the same thing either way."""
+    return max(4096, len(snippets) * 80)
+
+
+def build_synthesis_params(place_label: str, city: str, snippets: list[dict], max_tokens: int, user_prompt: str | None = None) -> dict:
+    return {
+        "model": "claude-haiku-4-5-20251001",
+        "max_tokens": max_tokens,
+        "system": _SYSTEM_PROMPT,
+        "messages": [{"role": "user", "content": user_prompt or _build_user_prompt(place_label, city, snippets)}],
+    }
+
+
+def parse_synthesis_text(text: str, stop_reason: str) -> dict:
+    """Returns the parsed dict, or a dict with "_error" set to "truncated"
+    or "malformed" when it couldn't be used. Shared by the synchronous
+    and batch paths — the batch path can't raise and unwind a call stack
+    the way the synchronous retry loop does, so both now report failure
+    the same structured way and let their own retry logic decide what to
+    do about it."""
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.split("```")[1]
+        if text.startswith("json"):
+            text = text[4:]
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return {"_error": "truncated" if stop_reason == "max_tokens" else "malformed"}
+    return data
+
+
 def synthesize(place_label: str, city: str, snippets: list[dict], client: anthropic.Anthropic | None = None) -> dict:
     client = client or anthropic.Anthropic()
     # Output is a handful of merged episodes, not one per snippet, but
     # scale with input size anyway as a safety margin — fixed budgets have
     # already caused one silent truncation in this file, don't repeat it.
-    max_tokens = max(4096, len(snippets) * 80)
+    max_tokens = base_max_tokens(snippets)
     user_prompt = _build_user_prompt(place_label, city, snippets)
 
     # Confirmed live, in two rounds: 6 of 95 real calls truncated mid-JSON
@@ -189,3 +223,106 @@ def _validate(data: dict) -> None:
         # not just asked for in the prompt text.
         vague_frequency_words = r"\b(repeatedly|often|frequently|regularly|sometimes|occasionally)\b"
         assert not re.search(vague_frequency_words, h, re.IGNORECASE), f"headline uses a vague frequency word instead of a concrete fact: {h!r}"
+
+
+def _run_one_batch(batch_items: list[tuple[str, dict]], client) -> dict[str, tuple[str, str]]:
+    """Submits one Anthropic Message Batch, blocks until it ends, returns
+    {custom_id: (response_text, stop_reason)} for whichever requests
+    succeeded. A request that errored/expired/canceled just isn't a key
+    in the result — the caller decides what that means."""
+    import time
+    from anthropic.types.messages.batch_create_params import Request
+    from anthropic.types.message_create_params import MessageCreateParamsNonStreaming
+
+    requests = [Request(custom_id=cid, params=MessageCreateParamsNonStreaming(**params)) for cid, params in batch_items]
+    batch = client.messages.batches.create(requests=requests)
+    print(f"[synthesize-batch] submitted {len(requests)} requests as batch {batch.id}", file=sys.stderr)
+
+    poll_interval = 15.0
+    while True:
+        batch = client.messages.batches.retrieve(batch.id)
+        print(f"[synthesize-batch] {batch.id} status={batch.processing_status} counts={batch.request_counts}", file=sys.stderr)
+        if batch.processing_status == "ended":
+            break
+        time.sleep(poll_interval)
+        poll_interval = min(poll_interval * 1.3, 60.0)
+
+    results = {}
+    for item in client.messages.batches.results(batch.id):
+        if item.result.type != "succeeded":
+            print(f"[synthesize-batch] {item.custom_id} did not succeed: {item.result.type}", file=sys.stderr)
+            continue
+        msg = item.result.message
+        results[item.custom_id] = (msg.content[0].text, msg.stop_reason)
+        print(f"[synthesize-usage] {item.custom_id}: input={msg.usage.input_tokens} output={msg.usage.output_tokens}", file=sys.stderr)
+    return results
+
+
+def synthesize_batch(items: list[tuple[str, str, str, list[dict]]], client: anthropic.Anthropic | None = None) -> dict[str, dict]:
+    """items: (custom_id, place_label, city, snippets). Returns
+    {custom_id: result} — result is either the parsed synthesis dict,
+    {"insufficient": True, "reason": ...}, or {"_error": "failed",
+    "detail": ...} for something that never produced usable output even
+    after every retry tier.
+
+    The synchronous synthesize()'s retry loop (bigger max_tokens on
+    truncation, one corrected-prompt retry on a validation failure)
+    doesn't translate directly into a single batch call — a batch only
+    returns results once the WHOLE batch ends, so there's no
+    "immediately retry this one call" step mid-batch. Instead, each
+    retry tier is its OWN, smaller batch: tier 1 covers every item; only
+    the ones that truncated or failed validation go into tier 2; only
+    the ones STILL bad go into tier 3. Measured live on the synchronous
+    path (95 real calls): only ~6% needed any retry at all, so in
+    practice the tier 2/3 batches are small and fast, not a repeat of
+    the full workload."""
+    client = client or anthropic.Anthropic()
+    pending = {custom_id: (place_label, city, snippets) for custom_id, place_label, city, snippets in items}
+    final: dict[str, dict] = {}
+    correction_note: dict[str, str] = {}
+
+    for attempt, mult in enumerate([1, 2, 4]):
+        if not pending:
+            break
+        batch_items = []
+        for custom_id, (place_label, city, snippets) in pending.items():
+            max_tokens = base_max_tokens(snippets) * mult
+            user_prompt = _build_user_prompt(place_label, city, snippets) + correction_note.get(custom_id, "")
+            batch_items.append((custom_id, build_synthesis_params(place_label, city, snippets, max_tokens, user_prompt)))
+
+        results_by_id = _run_one_batch(batch_items, client)
+
+        next_pending = {}
+        for custom_id, (place_label, city, snippets) in pending.items():
+            outcome = results_by_id.get(custom_id)
+            if outcome is None:
+                final[custom_id] = {"_error": "failed", "detail": "batch request did not succeed"}
+                continue
+            text, stop_reason = outcome
+            data = parse_synthesis_text(text, stop_reason)
+            if data.get("_error") == "truncated" and attempt < 2:
+                next_pending[custom_id] = (place_label, city, snippets)
+                continue
+            if data.get("_error"):
+                final[custom_id] = {"_error": "failed", "detail": f"synthesis output wasn't valid JSON ({data['_error']})"}
+                continue
+            if data.get("insufficient"):
+                final[custom_id] = data
+                continue
+            try:
+                _validate(data)
+                final[custom_id] = data
+            except AssertionError as e:
+                if custom_id not in correction_note:
+                    correction_note[custom_id] = (
+                        f"\n\nYour previous attempt failed this check: {e}\n"
+                        "Fix only that — keep everything else that was already correct."
+                    )
+                    next_pending[custom_id] = (place_label, city, snippets)
+                else:
+                    final[custom_id] = {"_error": "failed", "detail": f"validation failed twice: {e}"}
+        pending = next_pending
+
+    for custom_id in pending:
+        final.setdefault(custom_id, {"_error": "failed", "detail": "exhausted all retry tiers"})
+    return final

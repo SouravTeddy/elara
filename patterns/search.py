@@ -54,19 +54,30 @@ def _search_one(query: str, api_key: str) -> list[dict]:
     return response.json().get("organic", [])
 
 
+def _run_one_safe(query: str, api_key: str) -> list[dict]:
+    try:
+        return _search_one(query, api_key)
+    except requests.RequestException:
+        return []
+
+
 def run_queries(queries: list[str], api_key: str) -> list[Snippet]:
     """Runs each given query string as-is (no template substitution — the
     caller builds the query text), returns deduped snippets (by link)
     across all of them, in first-seen order. Shared by collect_snippets
     (place-specific templates) and discover.py (broad per-city queries)
-    so the actual Serper call logic only lives in one place."""
+    so the actual Serper call logic only lives in one place.
+
+    The queries are independent Serper calls, fired concurrently — fixes
+    were sequential for no reason (7x15s worst case per group). Results
+    are still reduced in QUERY order (not completion order) via
+    executor.map, so dedup-by-first-seen-link stays deterministic."""
     seen_links: set[str] = set()
     results: list[Snippet] = []
-    for query in queries:
-        try:
-            raw = _search_one(query, api_key)
-        except requests.RequestException:
-            continue
+    import concurrent.futures
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(queries) or 1) as pool:
+        raw_results = pool.map(lambda q: _run_one_safe(q, api_key), queries)
+    for query, raw in zip(queries, raw_results):
         for r in raw:
             link = r.get("link")
             if not link or link in seen_links:

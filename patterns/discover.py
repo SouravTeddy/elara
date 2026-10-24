@@ -173,6 +173,36 @@ def discover_city(city_name: str, api_key: str) -> list[dict]:
     return results
 
 
+# Recurring-pattern-only filters (never applied to viral_moment themes —
+# those are explicitly single isolated incidents by design, see
+# discover_viral_for_place). Verified against 742 real skipped vs 1000
+# real picked themes (2026-10-24) before tuning thresholds — a reviewer's
+# first guess (spread <= 1-2 days = isolated incident) tested noisy, ~30%
+# of what it would've auto-skipped were themes actually picked. The
+# EXACT-same-date version tested much cleaner: 89/742 skipped match
+# (12.0%) vs only 30/1000 picked match (3.0%), ~75% precision. (A third
+# candidate rule — all-sources-unknown-date — tested even stronger,
+# 14.6% skip vs 2.8% pick, but was deliberately left OUT of auto-skip per
+# the reviewer's explicit choice, kept here only as a note for later.)
+# Both remaining rules need at least one parsed age_days to judge at
+# all — a theme with zero dated sources is left for the human reviewer
+# rather than silently dropped, since we can't tell either way.
+_STALE_MAX_AGE_DAYS = 365
+
+
+def _isolated_or_stale_reason(sources: list[dict]) -> str | None:
+    """Returns a short skip reason, or None if the theme should still go
+    to the reviewer."""
+    dated_ages = [s["age_days"] for s in sources if "age_days" in s]
+    if not dated_ages:
+        return None
+    if len(dated_ages) >= 2 and len(set(dated_ages)) == 1:
+        return f"isolated incident (all {len(dated_ages)} dated sources on the exact same date)"
+    if min(dated_ages) > _STALE_MAX_AGE_DAYS:
+        return f"stale (newest dated source is {min(dated_ages)}d old)"
+    return None
+
+
 def cluster_into_themes(city_name: str, results: list[dict], client: anthropic.Anthropic) -> list[dict]:
     """Returns [{"label", "summary", "source_results": [...]}] — Claude
     only clusters/names, the actual result dicts are reattached here by
@@ -374,6 +404,10 @@ def run_neighborhood_patterns(neighborhoods: list[dict] | None = None):
         print(f"Clustered into {len(themes)} themes")
 
         for theme in themes:
+            skip_reason = _isolated_or_stale_reason(theme["source_results"])
+            if skip_reason:
+                print(f"  - skipped, {skip_reason}: {theme['label']}")
+                continue
             match_key = compute_match_key(f"{city_id}|{neighborhood_id}", theme["label"])
             new_links = {s.get("link") for s in theme["source_results"]}
             existing = _find_existing_theme(supabase, city_id, "recurring_pattern", match_key, new_links)
@@ -459,6 +493,10 @@ def run():
         print(f"Clustered into {len(themes)} themes")
 
         for theme in themes:
+            skip_reason = _isolated_or_stale_reason(theme["source_results"])
+            if skip_reason:
+                print(f"  - skipped, {skip_reason}: {theme['label']}")
+                continue
             match_key = compute_match_key(city_id, theme["label"])
             existing = (
                 supabase.table("city_discovery_themes")

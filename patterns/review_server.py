@@ -28,8 +28,8 @@ from patterns.match import (
     compute_match_key, group_duplicate_themes, find_cross_type_duplicate, find_live_pattern_duplicate,
     score_pattern_confidence, PATTERN_CONFIDENCE_MIN_INCIDENTS, PATTERN_CONFIDENCE_MIN_SOURCES, PATTERN_CONFIDENCE_MIN_MONTHS,
 )
-from patterns.run_synthesis import run_synthesis_for_approved
-from patterns.collect import collect_for_place
+from patterns.run_synthesis import run_synthesis_for_approved_batched
+from patterns.collect import collect_for_places_batched
 from patterns.discover import load_city_neighborhoods
 from patterns.live_viral import load_live_viral_items, find_live_duplicate
 from patterns.news_overlap import find_overlapping_news_events
@@ -353,8 +353,10 @@ def run_seeder_on_picked():
         .data
     )
     api_key = os.environ["SERPER_API_KEY"]
-    log = []
-    for group in group_duplicate_themes(picked):
+
+    groups = list(group_duplicate_themes(picked))
+    resolved = []  # one entry per group, aligned by index with `groups`
+    for group in groups:
         for t in group:
             if t["theme_type"] != "recurring_pattern":
                 raise RuntimeError(
@@ -379,35 +381,32 @@ def run_seeder_on_picked():
                     combined_extra.append(s)
                     seen_links.add(s["link"])
 
-        # One group's failure (a Serper/Claude timeout, confirmed to
-        # actually happen at real batch scale — 93 picks, one
-        # httpcore.ReadTimeout killed the whole request and left 54
-        # already-picked themes permanently stuck at status='picked' with
-        # the other ~39 groups silently never attempted) must not abort
-        # every group after it. Each group gets its own try/except so a
-        # transient failure costs one group, not the whole batch — logged
-        # as a failed entry (never silently dropped) and left at
-        # status='picked' so it's picked up again on the next seeder run,
-        # same recovery path as simply re-clicking the button.
-        try:
-            entry = collect_for_place(
-                supabase, _claude_client, api_key, primary["city"], neighborhood_id, search_label,
-                extra_source_results=combined_extra,
-            )
-        except Exception as e:
-            log.append({
-                "place_label": search_label, "city": primary["city"],
-                "action": "failed", "error": f"{type(e).__name__}: {e}",
-            })
-            continue
-        if others:
-            entry["merged_with"] = [o["theme_label"] for o in others]
+        resolved.append({
+            "city": primary["city"], "neighborhood": neighborhood_id, "label": search_label,
+            "extra_source_results": combined_extra, "others": [o["theme_label"] for o in others],
+        })
 
+    # Search phase runs concurrently per group (proven safe at 4 workers
+    # across the Mumbai/5-city seeding runs); every group's gloss call is
+    # bundled into ONE Anthropic Message Batch instead of one call per
+    # group — 50% cheaper per Anthropic's own batch pricing, and this
+    # workload is a textbook fit since nothing here needs a real-time
+    # answer (a human reviews the result later regardless). One group's
+    # search failure doesn't take down the batch (confirmed live at real
+    # scale: a single httpcore.ReadTimeout once killed an entire
+    # non-batched run and left 54 picks stuck) — collect_for_places_batched
+    # keeps that same per-group resilience contract.
+    log = collect_for_places_batched(supabase, _claude_client, api_key, resolved)
+
+    for group, res, entry in zip(groups, resolved, log):
+        if entry.get("action") == "failed":
+            continue
+        if res["others"]:
+            entry["merged_with"] = res["others"]
         for t in group:
             supabase.table("city_discovery_themes").update({
                 "status": "seeded", "seeded_pattern_id": entry["pattern_id"], "updated_at": "now()",
             }).eq("id", t["id"]).execute()
-        log.append(entry)
     return {"log": log}
 
 
@@ -416,7 +415,7 @@ def run_synthesis_endpoint():
     """Triggered by the 'Run Synthesis' button — processes every currently
     approved pattern in one batch. This is the real Claude-token-cost step;
     it only runs when you click it, never automatically."""
-    log = run_synthesis_for_approved(supabase, _claude_client)
+    log = run_synthesis_for_approved_batched(supabase, _claude_client)
     return {"log": log}
 
 
@@ -522,6 +521,11 @@ def index():
       <div class="step">4. Pick the themes worth looking into (free, no cost), skip the rest</div>
       <div class="step">5. Click "Run Seeder on Picked Themes" below &mdash; this is the step that spends Serper+Claude tokens, only runs what you picked</div>
     </div>
+    <div class="tabbar" id="cityTabbar" style="margin-bottom:12px;"></div>
+    <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:10px; font-size:12px; color:#8a6a4e;">
+      <span id="storyReviewCount"></span>
+      <label style="cursor:pointer;"><input type="checkbox" id="hideReviewed_story" checked onchange="toggleHideReviewed('story')"> Hide already-picked</label>
+    </div>
     <div id="patternDiscoveryList" class="empty">Loading...</div>
     <button class="synth-btn" id="seederBtn" onclick="runSeeder()">Run Seeder on Picked Themes (spends tokens)</button>
     <div class="synth-log" id="seederLog"></div>
@@ -556,6 +560,11 @@ def index():
       <div class="step">3. Come back and reload this page</div>
       <div class="step">4. Pick what's worth featuring (free, no cost), skip the rest</div>
       <div class="step">5. No seeder/synthesis for viral &mdash; a picked theme gets populated into the app by hand (see CONTENT_RULES.md). Picked items older than 7 days auto-remove themselves.</div>
+    </div>
+    <div class="tabbar" id="viralCityTabbar" style="margin-bottom:12px;"></div>
+    <div style="display:flex; justify-content:space-between; align-items:baseline; margin-bottom:10px; font-size:12px; color:#8a6a4e;">
+      <span id="viralReviewCount"></span>
+      <label style="cursor:pointer;"><input type="checkbox" id="hideReviewed_viral" checked onchange="toggleHideReviewed('viral')"> Hide already-picked</label>
     </div>
     <div id="viralDiscoveryList" class="empty">Loading...</div>
   </div>
@@ -647,8 +656,21 @@ function renderThemeCard(t) {
   const liveFlag = t.live_pattern_duplicate
     ? `<div class="dupe-flag live-pattern">⚠ Looks like new evidence for the live pattern: "${t.live_pattern_duplicate}" — re-seed that one instead of picking this as new</div>`
     : '';
+  // 'skipped' is a local-only transient state (the server never returns
+  // skipped themes at all — /api/discovery excludes them) used so the
+  // card can gray out in place instead of being removed from the DOM,
+  // which would shift every card below it. It disappears for real on
+  // the next full page load.
+  if (t.status === 'skipped') {
+    return `
+  <div class="theme-card" id="theme-card-${t.id}" style="opacity:0.4;">
+    <div class="theme-city">${place} ${typeTag}</div>
+    <div class="theme-label">${t.theme_label} <span class="picked-tag" style="color:#a34a1f;">Skipped</span></div>
+  </div>
+`;
+  }
   return `
-  <div class="theme-card ${t.status === 'picked' ? 'picked' : ''}">
+  <div class="theme-card ${t.status === 'picked' ? 'picked' : ''}" id="theme-card-${t.id}">
     <div class="theme-city">${place} ${typeTag}</div>
     <div class="theme-label">${t.theme_label}${t.status === 'picked' ? '<span class="picked-tag">Picked</span>' : ''}</div>
     ${dupeFlag}
@@ -663,20 +685,101 @@ function renderThemeCard(t) {
 `;
 }
 
+// Shared city-sub-tab filtering for both the Story (recurring_pattern) and
+// Viral (viral_moment) discovery lists — same mechanism, two independent
+// selections (a reviewer may be mid-city on one tab, all-cities on the
+// other), keyed by a config object so the logic only lives once.
+const _cityTabCfg = {
+  story: { themes: [], selected: 'all', hideReviewed: true, storageKey: 'storyReviewCity', hideKey: 'storyHideReviewed', barId: 'cityTabbar', listId: 'patternDiscoveryList', countId: 'storyReviewCount', emptyMsg: 'Nothing left to review here.' },
+  viral: { themes: [], selected: 'all', hideReviewed: true, storageKey: 'viralReviewCity', hideKey: 'viralHideReviewed', barId: 'viralCityTabbar', listId: 'viralDiscoveryList', countId: 'viralReviewCount', emptyMsg: 'Nothing left to review here.' },
+};
+for (const cfg of Object.values(_cityTabCfg)) {
+  try { cfg.selected = localStorage.getItem(cfg.storageKey) || 'all'; } catch {}
+  try { cfg.hideReviewed = localStorage.getItem(cfg.hideKey) !== 'false'; } catch {}
+}
+
+function toggleHideReviewed(kind) {
+  const cfg = _cityTabCfg[kind];
+  cfg.hideReviewed = document.getElementById(`hideReviewed_${kind}`).checked;
+  try { localStorage.setItem(cfg.hideKey, String(cfg.hideReviewed)); } catch {}
+  renderDiscoveryList(kind);
+}
+
+function cityLabel(id) { return id.replace(/_/g, ' ').replace(/\\b\\w/g, c => c.toUpperCase()); }
+
+function renderCityTabbar(kind) {
+  const cfg = _cityTabCfg[kind];
+  const bar = document.getElementById(cfg.barId);
+  const counts = {};
+  cfg.themes.forEach(t => { counts[t.city] = (counts[t.city] || 0) + 1; });
+  const cities = Object.keys(counts).sort();
+  if (!cities.includes(cfg.selected) && cfg.selected !== 'all') cfg.selected = 'all';
+  const allBtn = `<button class="tab-btn ${cfg.selected === 'all' ? 'active' : ''}" onclick="switchDiscoveryCity('${kind}', 'all')">All (${cfg.themes.length})</button>`;
+  const cityBtns = cities.map(c =>
+    `<button class="tab-btn ${cfg.selected === c ? 'active' : ''}" onclick="switchDiscoveryCity('${kind}', '${c}')">${cityLabel(c)} (${counts[c]})</button>`
+  ).join('');
+  bar.innerHTML = cities.length > 0 ? allBtn + cityBtns : '';
+}
+
+function switchDiscoveryCity(kind, city) {
+  const cfg = _cityTabCfg[kind];
+  cfg.selected = city;
+  try { localStorage.setItem(cfg.storageKey, city); } catch {}
+  renderCityTabbar(kind);
+  renderDiscoveryList(kind);
+}
+
+function updateReviewCount(kind) {
+  const cfg = _cityTabCfg[kind];
+  const inCity = cfg.selected === 'all' ? cfg.themes : cfg.themes.filter(t => t.city === cfg.selected);
+  const newCount = inCity.filter(t => t.status === 'new').length;
+  const pickedCount = inCity.filter(t => t.status === 'picked').length;
+  const countEl = document.getElementById(cfg.countId);
+  if (countEl) countEl.textContent = `${newCount} need review${pickedCount > 0 ? ` · ${pickedCount} already picked` : ''}`;
+}
+
+function renderDiscoveryList(kind) {
+  const cfg = _cityTabCfg[kind];
+  const el = document.getElementById(cfg.listId);
+  const inCity = cfg.selected === 'all' ? cfg.themes : cfg.themes.filter(t => t.city === cfg.selected);
+  updateReviewCount(kind);
+  // 'new' first — that's the actual work queue; already-picked items are
+  // decided and (optionally) hidden entirely so the list reads as "what's
+  // left to do", not a growing pile mixing done and not-done together.
+  const shown = (cfg.hideReviewed ? inCity.filter(t => t.status !== 'picked') : inCity)
+    .slice()
+    .sort((a, b) => (a.status === 'new' ? 0 : 1) - (b.status === 'new' ? 0 : 1));
+  el.innerHTML = shown.length === 0 ? `<p class="empty">${cfg.emptyMsg}</p>` : shown.map(renderThemeCard).join('');
+}
+
 async function loadDiscovery() {
   const res = await fetch('/api/discovery');
   const data = await res.json();
-  const patternEl = document.getElementById('patternDiscoveryList');
-  const viralEl = document.getElementById('viralDiscoveryList');
-  const patternThemes = data.themes.filter(t => t.theme_type !== 'viral_moment');
-  const viralThemes = data.themes.filter(t => t.theme_type === 'viral_moment');
-  patternEl.innerHTML = patternThemes.length === 0
-    ? '<p class="empty">No recurring-pattern themes yet &mdash; run patterns.discover.</p>'
-    : patternThemes.map(renderThemeCard).join('');
-  viralEl.innerHTML = viralThemes.length === 0
-    ? '<p class="empty">No viral-moment themes yet &mdash; run patterns.discover viral.</p>'
-    : viralThemes.map(renderThemeCard).join('');
+  _cityTabCfg.story.themes = data.themes.filter(t => t.theme_type !== 'viral_moment');
+  _cityTabCfg.viral.themes = data.themes.filter(t => t.theme_type === 'viral_moment');
+  renderCityTabbar('story');
+  renderDiscoveryList('story');
+  renderCityTabbar('viral');
+  renderDiscoveryList('viral');
 }
+// Pick/skip used to call loadDiscovery() after every click — a full
+// refetch + server-side duplicate-detection pass over the ENTIRE new+picked
+// list (now ~1300 rows across 7 cities and growing with every discovery
+// run). That's why clicking Pick felt slow: one click was paying for a
+// full-list reload meant for page load, not a single status flip. Fixed
+// by updating just the clicked theme's state in the browser and
+// re-rendering only its own tab — no network round trip beyond the one
+// POST that actually makes the change. A full loadDiscovery() still runs
+// on page load/reload, so staleness (e.g. a newly-discovered duplicate)
+// self-corrects there; it's just no longer paid on every click.
+function _findThemeAndKind(id) {
+  for (const kind of Object.keys(_cityTabCfg)) {
+    const idx = _cityTabCfg[kind].themes.findIndex(t => t.id === id);
+    if (idx !== -1) return { kind, idx };
+  }
+  return null;
+}
+
 async function pickTheme(id) {
   const res = await fetch(`/api/discovery/${id}/pick`, { method: 'POST' });
   const data = await res.json();
@@ -684,9 +787,43 @@ async function pickTheme(id) {
     const names = data.removed_news_pins.map(p => `"${p.headline}"`).join(', ');
     alert(`Picked. Removed ${data.removed_news_pins.length} live news pin(s) covering the same event: ${names}`);
   }
-  loadDiscovery();
+  const found = _findThemeAndKind(id);
+  if (found) {
+    const theme = _cityTabCfg[found.kind].themes[found.idx];
+    theme.status = 'picked';
+    // Replace just this one card's own DOM node in place — re-rendering
+    // the whole list (even locally, no network) still reflows every
+    // card below the one you clicked, which reset scroll position and
+    // made the list visibly jump, forcing a re-scroll to find your spot
+    // (reported live). Updating one node leaves everything else
+    // untouched, so the page doesn't move at all.
+    const el = document.getElementById(`theme-card-${id}`);
+    if (el) el.outerHTML = renderThemeCard(theme);
+    renderCityTabbar(found.kind); // counts only, cheap, doesn't touch the list
+    updateReviewCount(found.kind);
+  } else {
+    loadDiscovery(); // theme wasn't in local state (e.g. stale page) — fall back to a full reload
+  }
 }
-async function skipTheme(id) { await fetch(`/api/discovery/${id}/skip`, { method: 'POST' }); loadDiscovery(); }
+async function skipTheme(id) {
+  await fetch(`/api/discovery/${id}/skip`, { method: 'POST' });
+  const found = _findThemeAndKind(id);
+  if (found) {
+    // Removing the card outright (even just this one node) still shifts
+    // every card below it up to fill the gap — reported live as "the
+    // list moves" even after the earlier single-card-update fix. Gray
+    // it out in place instead, same no-shift approach as pickTheme;
+    // it's gone for real on the next full page load, since the server
+    // already excludes skipped themes from /api/discovery.
+    const theme = _cityTabCfg[found.kind].themes[found.idx];
+    theme.status = 'skipped';
+    const el = document.getElementById(`theme-card-${id}`);
+    if (el) el.outerHTML = renderThemeCard(theme);
+    updateReviewCount(found.kind);
+  } else {
+    loadDiscovery();
+  }
+}
 async function runSeeder() {
   const btn = document.getElementById('seederBtn');
   const logEl = document.getElementById('seederLog');

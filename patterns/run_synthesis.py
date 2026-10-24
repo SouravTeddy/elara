@@ -13,7 +13,7 @@ load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file_
 
 import anthropic
 
-from patterns.synthesize import synthesize
+from patterns.synthesize import synthesize, synthesize_batch
 from db.supabase_client import get_supabase_client
 
 
@@ -61,36 +61,88 @@ def run_synthesis_for_approved(supabase, client) -> list[dict]:
             log.append(entry)
             continue
 
-        supabase.table("city_patterns").update({
-            "headline": result["headline"],
-            "frame": result["frame"],
-            "category_hint": result["category_hint"],
-            "tone": result["tone"],
-            "last_synthesized_at": "now()",
-            "has_new_episode": False,  # this write IS the new baseline
-        }).eq("id", pattern["id"]).execute()
+        _write_synthesis_ok(supabase, pattern, result, entry)
+        log.append(entry)
 
-        supabase.table("city_pattern_episodes").delete().eq("pattern_id", pattern["id"]).execute()
-        episode_rows = [
-            {
-                "pattern_id": pattern["id"],
-                "label": e.get("label"),
-                "occurred_at": e.get("occurred_at"),
-                "occurred_precision": e["occurred_precision"],
-                "category": e["category"],
-                "headline": e["headline"],
-                "description": e["description"],
-                "is_opinion": e.get("is_opinion", False),
-                "source_name": e["source_name"],
-                "source_url": e.get("source_url"),
-            }
-            for e in result["episodes"]
-        ]
-        supabase.table("city_pattern_episodes").insert(episode_rows).execute()
+    return log
 
-        entry["status"] = "ok"
-        entry["headline"] = result["headline"]
-        entry["episode_count"] = len(episode_rows)
+
+def _write_synthesis_ok(supabase, pattern: dict, result: dict, entry: dict) -> None:
+    """Shared by the synchronous and batched paths — writes a successful
+    synthesize()/synthesize_batch() result onto city_patterns +
+    city_pattern_episodes, and fills in entry["status"/"headline"/
+    "episode_count"]."""
+    supabase.table("city_patterns").update({
+        "headline": result["headline"],
+        "frame": result["frame"],
+        "category_hint": result["category_hint"],
+        "tone": result["tone"],
+        "last_synthesized_at": "now()",
+        "has_new_episode": False,  # this write IS the new baseline
+    }).eq("id", pattern["id"]).execute()
+
+    supabase.table("city_pattern_episodes").delete().eq("pattern_id", pattern["id"]).execute()
+    episode_rows = [
+        {
+            "pattern_id": pattern["id"],
+            "label": e.get("label"),
+            "occurred_at": e.get("occurred_at"),
+            "occurred_precision": e["occurred_precision"],
+            "category": e["category"],
+            "headline": e["headline"],
+            "description": e["description"],
+            "is_opinion": e.get("is_opinion", False),
+            "source_name": e["source_name"],
+            "source_url": e.get("source_url"),
+        }
+        for e in result["episodes"]
+    ]
+    supabase.table("city_pattern_episodes").insert(episode_rows).execute()
+
+    entry["status"] = "ok"
+    entry["headline"] = result["headline"]
+    entry["episode_count"] = len(episode_rows)
+
+
+def run_synthesis_for_approved_batched(supabase, client) -> list[dict]:
+    """Real-volume counterpart to run_synthesis_for_approved — same skip
+    logic (already-synthesized-and-unchanged patterns never re-pay), but
+    every pattern needing synthesis goes through ONE Anthropic Message
+    Batch (synthesize_batch) instead of one call per pattern. 50% cheaper
+    per Anthropic's own batch pricing; this workload is a textbook fit
+    since nothing here needs a real-time answer."""
+    approved = supabase.table("city_patterns").select("*").eq("status", "approved").execute().data
+    log = []
+    by_id = {}
+    items = []
+    for pattern in approved:
+        entry = {"place_label": pattern["place_label"], "city": pattern["city"]}
+        if pattern.get("last_synthesized_at") and not pattern.get("has_new_episode"):
+            entry["status"] = "skipped"
+            entry["detail"] = "already synthesized, no new evidence since"
+            log.append(entry)
+            continue
+        by_id[pattern["id"]] = (pattern, entry)
+        items.append((pattern["id"], pattern["place_label"], pattern["city"], pattern["raw_snippets"]))
+
+    if not items:
+        return log
+
+    results = synthesize_batch(items, client=client)
+
+    for pattern_id, (pattern, entry) in by_id.items():
+        result = results.get(pattern_id, {"_error": "failed", "detail": "missing from batch results"})
+        if result.get("_error"):
+            entry["status"] = "failed"
+            entry["detail"] = result["detail"]
+        elif result.get("insufficient"):
+            # Same reasoning as the synchronous path: mark attempted so
+            # this doesn't silently re-pay forever.
+            supabase.table("city_patterns").update({"last_synthesized_at": "now()"}).eq("id", pattern_id).execute()
+            entry["status"] = "insufficient"
+            entry["detail"] = result["reason"]
+        else:
+            _write_synthesis_ok(supabase, pattern, result, entry)
         log.append(entry)
 
     return log
