@@ -1667,18 +1667,9 @@
   }
   .wn-body { font-size: 13.5px; color: var(--ink-body); line-height: 1.6; max-width: 280px; }
 
-  /* slide 1 art: the pin itself, popping in then settling into an idle breathe */
-  .wn-art-pin { width: 64px; height: 64px; position: relative; opacity: 0; transform: scale(0.3); }
-  .wn-art-pin svg { width: 100%; height: 100%; overflow: visible; }
-  .wn-outline {
-    fill: none; stroke: var(--pin-ink); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round;
-    filter: drop-shadow(0 1px 3px rgba(90,60,30,0.45)) drop-shadow(0 0 1px rgba(245,235,224,0.9)) drop-shadow(0 0 2.4px rgba(220,38,38,0.9));
-  }
   @keyframes wnPinPopIn { 0% { opacity: 0; transform: scale(0.3); } 55% { opacity: 1; transform: scale(1.18); } 100% { opacity: 1; transform: scale(1); } }
-  @keyframes wnPinBreathe { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.05); } }
-  .wn-slide.wn-revealed .wn-art-pin { animation: wnPinPopIn 0.55s cubic-bezier(.32,1.6,.5,1) both, wnPinBreathe 3.2s ease-in-out 0.6s infinite; }
 
-  /* slide 2 art: the real two-tap gesture, auto-looping */
+  /* slide 1 art: the real two-tap gesture, auto-looping */
   .wn-demo-map {
     position: relative; width: 230px; height: 172px; background: #ffffff;
     border: 1px solid var(--aged); border-radius: 12px; overflow: hidden;
@@ -1686,6 +1677,7 @@
   .wn-demo-pin { position: absolute; left: 50%; top: 56%; transform: translate(-50%, -50%); width: 30px; height: 30px; }
   .wn-demo-pin svg { width: 100%; height: 100%; overflow: visible; }
   .wn-demo-pin .wn-outline {
+    fill: none; stroke: var(--pin-ink); stroke-linecap: round; stroke-linejoin: round;
     stroke-width: 2.6;
     filter: drop-shadow(0 1px 2px rgba(90,60,30,0.4)) drop-shadow(0 0 1.8px rgba(220,38,38,0.85));
   }
@@ -1735,70 +1727,83 @@
     .wn-demo-sheet { animation: none; transform: translateY(0); }
   }
 
-  /* slide 3 art: upvote + share badges, popping in with a beat between them */
-  .wn-art-badges { display: flex; gap: 22px; align-items: center; }
-  .wn-art-badge {
-    width: 46px; height: 46px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 6px 16px rgba(40,25,10,0.3); position: relative; opacity: 0; transform: scale(0.4);
+  /* slide 2 art: the REAL megaphone — same Lottie asset/CSS classes used by
+     the live viral pin on the map, scaled up for the card, plus the real
+     "seen" treatment (frozen mid-frame + grayscale/opacity via the exact
+     same .viral-lottie-seen class the real pin uses). */
+  .wn-art-viral2 { display: flex; flex-direction: column; align-items: center; gap: 18px; }
+  .wn-viral-lottie-wrap { width: 78px; height: 78px; display: flex; align-items: center; justify-content: center; opacity: 0; transform: scale(0.4); }
+  .wn-slide.wn-revealed .wn-viral-lottie-wrap { animation: wnPinPopIn 0.55s cubic-bezier(.32,1.6,.5,1) both; }
+  .wn-viral-lottie-box { display: block; width: 40px; height: 40px; filter: drop-shadow(0 1px 3px rgba(90,60,30,0.45)) drop-shadow(0 0 1px rgba(245,235,224,0.9)); overflow: visible; transform: scale(1.8); }
+  .wn-viral-lottie-box svg { transform: scale(1.55); }
+  .wn-viral-state-label {
+    font-family: 'IBM Plex Mono', monospace; font-size: 10.5px; font-weight: 600; letter-spacing: 0.03em; text-transform: uppercase;
+    border-radius: 999px; padding: 5px 14px; border: 1.5px solid var(--pin-ink); transition: background 0.3s ease, color 0.3s ease, border-color 0.3s ease;
+    background: #d94d3a; color: #fff8f0; opacity: 0;
   }
-  .wn-slide.wn-revealed .wn-art-badge { animation: wnPinPopIn 0.5s cubic-bezier(.32,1.6,.5,1) both; }
-  .wn-slide.wn-revealed .wn-upvote { animation-delay: 0.1s; }
-  .wn-slide.wn-revealed .wn-share { animation-delay: 0.32s; }
-  .wn-upvote { background: #fffdf8; border: 1.5px solid var(--ink-strong); }
-  .wn-upvote svg { width: 20px; height: 20px; color: var(--ink-strong); stroke-width: 2.4; }
-  .wn-share { background: var(--ink-strong); border: 1.5px solid var(--pin-ink); }
-  .wn-share svg { width: 19px; height: 19px; color: #fffdf8; }
-  .wn-pts { position: absolute; top: -9px; left: 50%; transform: translateX(-50%); background: #fffdf8; border: 1.3px solid var(--pin-ink); border-radius: 999px; padding: 1px 6px; font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 9.5px; color: var(--ink); }
+  .wn-viral-state-label.wn-seen { background: #fffdf8; color: var(--ink-body); border-color: var(--aged); }
+  .wn-slide.wn-revealed .wn-viral-state-label { animation: wnFadeUp 0.5s ease 0.4s both; }
 
-  /* slide 4 art: fill-level pins with real counts */
-  .wn-art-fill-row { display: flex; gap: 26px; align-items: flex-end; }
-  .wn-art-fill-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
-  .wn-art-fill-pin { width: 44px; height: 44px; position: relative; }
-  .wn-art-fill-pin svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
-  .wn-fill-mask { position: absolute; inset: 0; clip-path: inset(100% 0 0 0); transition: clip-path 1.3s cubic-bezier(.3,.7,.2,1) 0.3s; }
-  .wn-slide.wn-revealed .wn-fill-mask { clip-path: inset(0 0 0 0); }
-  .wn-stat-pill {
-    font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 12px;
-    border-radius: 999px; padding: 4px 11px; border: 1.5px solid var(--pin-ink);
-    background: #fffdf8; color: var(--ink);
+  /* slide 3 art: the two REAL, separate upvote mechanics —
+     (a) #patternUpvote's one-shot flash to green then .gone (fades out),
+     (b) the pattern pin's own icon filling like a water level across the
+     real 5/25-upvote thresholds, via patternIconSvg()'s exact gradient. */
+  .wn-upvote-demo { display: flex; flex-direction: column; align-items: center; gap: 16px; }
+  .wn-upvote-badge-demo {
+    width: 54px; height: 54px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
+    position: relative; background: #fffdf8; border: 2px solid var(--ink-strong);
+    box-shadow: 0 6px 16px rgba(40,25,10,0.22); opacity: 0; transform: scale(0.4);
+    transition: background 0.2s ease, border-color 0.2s ease, opacity 0.4s ease, transform 0.4s ease;
   }
-  .wn-stat-pill.wn-highlight { background: var(--ink-strong); color: #fffdf8; border-color: var(--pin-ink); }
-
-  /* viral-mode art: the pin plus a flame badge popping in beside it —
-     same pop-in language as the upvote/share badges, just reframed */
-  .wn-art-viral { display: flex; align-items: center; gap: 14px; }
-  .wn-art-viral .wn-art-pin { opacity: 1; transform: none; animation: none; } /* parent slide still drives its own pop-in below */
-  .wn-slide.wn-revealed .wn-art-viral .wn-art-pin { animation: wnPinPopIn 0.55s cubic-bezier(.32,1.6,.5,1) both, wnPinBreathe 3.2s ease-in-out 0.6s infinite; }
-  .wn-flame-badge {
-    width: 46px; height: 46px; border-radius: 50%; display: flex; align-items: center; justify-content: center;
-    background: #fdeee5; border: 1.5px solid #c75b2e; font-size: 22px; line-height: 1;
-    box-shadow: 0 6px 16px rgba(40,25,10,0.3); opacity: 0; transform: scale(0.4);
+  .wn-slide.wn-revealed .wn-upvote-badge-demo { animation: wnPinPopIn 0.5s cubic-bezier(.32,1.6,.5,1) 0.1s both; }
+  .wn-upvote-badge-demo.wn-voted { background: #1c5a3d; border-color: #1c5a3d; }
+  .wn-upvote-badge-demo.wn-gone { opacity: 0; transform: scale(0.3); }
+  .wn-upvote-badge-demo svg { width: 22px; height: 22px; color: var(--ink-strong); stroke-width: 2.3; transition: color 0.2s ease; }
+  .wn-upvote-badge-demo.wn-voted svg { color: #fffdf8; }
+  .wn-upvote-badge-demo .wn-pts-tag {
+    position: absolute; top: -9px; left: 50%; transform: translateX(-50%); background: #fffdf8; border: 1.3px solid var(--pin-ink);
+    border-radius: 999px; padding: 2px 8px; font-family: 'Fredoka', sans-serif; font-weight: 700; font-size: 11px; color: var(--ink);
+    transition: transform 0.2s cubic-bezier(.34,1.56,.64,1);
   }
-  .wn-slide.wn-revealed .wn-flame-badge { animation: wnPinPopIn 0.5s cubic-bezier(.32,1.6,.5,1) 0.25s both; }
+  .wn-upvote-badge-demo.wn-voted .wn-pts-tag { transform: translateX(-50%) scale(1.22); }
+  .wn-pinfill-wrap { display: flex; flex-direction: column; align-items: center; gap: 6px; opacity: 0; transform: translateY(8px); }
+  .wn-slide.wn-revealed .wn-pinfill-wrap { animation: wnFadeUp 0.5s ease 0.55s both; }
+  .wn-pinfill { width: 46px; height: 46px; transition: opacity 0.25s ease; }
+  .wn-pinfill svg { width: 100%; height: 100%; overflow: visible; }
+  .wn-pinfill-count { font-family: 'IBM Plex Mono', monospace; font-size: 10px; color: var(--ink-body); transition: opacity 0.25s ease; }
 
-  /* swipe-mode art: a stack of cards with the front one peeling off,
-     auto-looping the same way the two-tap demo does */
-  .wn-swipe-stack { position: relative; width: 150px; height: 108px; }
+  /* slide 4 art: the real 3-layer card stack. Both directions use the same
+     "conveyor" idea as the live swipeStep() — the exiting front card flies
+     off (left for next, right for previous) WHILE both peek cards advance
+     one slot in the same move, so the card sitting behind visibly becomes
+     the new front — not the departed card flying back in. */
+  .wn-swipe-stack { position: relative; width: 206px; height: 148px; }
+  .wn-swipe-peek {
+    position: absolute; left: 50%; top: 50%; width: 176px; height: 118px; border-radius: 14px;
+    background: #fffdf8; border: 1.5px solid var(--pin-ink); box-shadow: 0 8px 16px rgba(40,25,10,0.16);
+  }
+  #wnSwipePeek1 { transform: translate(-50%, -50%) translate(7px, -9px) rotate(2.2deg) scale(0.96); z-index: 1; }
+  #wnSwipePeek2 { transform: translate(-50%, -50%) translate(-9px, -16px) rotate(-3deg) scale(0.9); z-index: 0; }
   .wn-swipe-card {
-    position: absolute; inset: 0; background: #fffdf8; border: 1.3px solid var(--pin-ink);
-    border-radius: 10px; box-shadow: 0 6px 14px rgba(40,25,10,0.18);
+    position: absolute; left: 50%; top: 50%; width: 176px; height: 118px; border-radius: 14px;
+    background: #fffdf8; border: 1.5px solid var(--pin-ink); box-shadow: 0 10px 22px rgba(40,25,10,0.24);
+    padding: 11px 13px; text-align: left; display: flex; flex-direction: column; gap: 5px;
+    z-index: 2; transform: translate(-50%, -50%);
   }
-  .wn-swipe-card-back2 { transform: translate(8px, 10px) scale(0.94); opacity: 0.6; }
-  .wn-swipe-card-back1 { transform: translate(4px, 5px) scale(0.97); opacity: 0.85; }
-  .wn-swipe-card-front { display: flex; align-items: center; justify-content: center; animation: wnSwipeFront 3.6s cubic-bezier(.4,0,.2,1) infinite; }
-  .wn-swipe-arrows { display: flex; gap: 10px; color: var(--ink-strong); }
-  .wn-swipe-arrows svg { width: 22px; height: 22px; animation: wnSwipeArrow 1.6s ease-in-out infinite; }
-  .wn-swipe-arrows svg:last-child { animation-delay: 0.3s; }
-  @keyframes wnSwipeFront {
-    0%, 18% { transform: translateX(0) rotate(0deg); opacity: 1; }
-    40% { transform: translateX(-70px) rotate(-10deg); opacity: 0; }
-    41% { transform: translateX(70px) rotate(10deg); opacity: 0; }
-    60%, 100% { transform: translateX(0) rotate(0deg); opacity: 1; }
+  .wn-swipe-tag { font-family: 'IBM Plex Mono', monospace; font-size: 8.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--ink-strong); }
+  .wn-swipe-headline { font-family: 'IBM Plex Sans', sans-serif; font-weight: 600; font-size: 12.5px; color: #1c1c1c; line-height: 1.32; }
+  .wn-swipe-src { font-family: 'IBM Plex Mono', monospace; font-size: 8px; color: #847a6c; margin-top: auto; }
+  .wn-swipe-dir {
+    position: absolute; top: 50%; transform: translateY(-50%); display: flex; align-items: center; gap: 4px;
+    color: var(--ink-strong); opacity: 0.3; animation: wnSwipeArrow 2.2s ease-in-out infinite;
   }
-  @keyframes wnSwipeArrow { 0%, 100% { opacity: 0.4; } 50% { opacity: 1; } }
+  .wn-swipe-dir span { font-family: 'IBM Plex Mono', monospace; font-size: 9px; text-transform: uppercase; letter-spacing: 0.03em; }
+  .wn-swipe-dir.wn-left { left: -2px; animation-delay: 0.3s; }
+  .wn-swipe-dir.wn-right { right: -2px; animation-delay: 0.1s; }
+  @keyframes wnSwipeArrow { 0%, 100% { opacity: 0.25; } 50% { opacity: 0.85; } }
   @media (prefers-reduced-motion: reduce) {
-    .wn-swipe-card-front { animation: none; }
-    .wn-swipe-arrows svg { animation: none; }
+    .wn-swipe-card { transition: none; }
+    .wn-swipe-dir { animation: none; opacity: 0.6; }
   }
 
   .wn-dots-row { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 14px 0 8px; flex: none; }
@@ -2118,62 +2123,66 @@
           </div>
         </div>
       </div>
-      <div class="wn-eyebrow">New on the map</div>
-      <div class="wn-title">Known Issues &mdash; the stories that keep happening</div>
-      <div class="wn-body">The same flood, the same jam, the same lake that won't stay clean. Tap to see the whole story.</div>
+      <div class="wn-eyebrow">Two taps, one story</div>
+      <div class="wn-title">Tap once for the headline, tap again for the full story</div>
+      <div class="wn-body">First tap shows a small callout with just the headline. Tap that callout again and the full story opens &mdash; it stays open, not a quick flash like a regular pin.</div>
     </div>
 
-    <div class="wn-slide">
-      <div class="wn-slide-art">
-        <div class="wn-art-viral">
-          <div class="wn-art-pin">
-            <svg viewBox="0 0 48 48"><g transform="translate(4.8,5.1) scale(0.8)"><path class="wn-outline" d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/></g></svg>
+    <div class="wn-slide" id="wnSlideViral">
+      <div class="wn-slide-art wn-tall">
+        <div class="wn-art-viral2">
+          <div class="wn-viral-lottie-wrap">
+            <div class="wn-viral-lottie-box" id="wnViralLottieBox"></div>
           </div>
-          <div class="wn-flame-badge">🔥</div>
+          <div class="wn-viral-state-label" id="wnViralStateLabel">Live now</div>
         </div>
       </div>
-      <div class="wn-eyebrow">Also new</div>
-      <div class="wn-title">Viral moments, as they happen</div>
-      <div class="wn-body">What's blowing up near you right now &mdash; not an old story, a live one.</div>
+      <div class="wn-eyebrow">Trending now</div>
+      <div class="wn-title">Viral moments get their own icon</div>
+      <div class="wn-body">A megaphone marks what's blowing up nearby right now. Once you've opened it, it quiets down to grey &mdash; so you can tell what's new at a glance.</div>
     </div>
 
     <div class="wn-slide">
-      <div class="wn-slide-art">
-        <div class="wn-art-fill-row">
-          <div class="wn-art-fill-wrap">
-            <div class="wn-art-fill-pin"><svg viewBox="0 0 48 48"><g transform="translate(4.8,5.1) scale(0.8)"><path fill="none" stroke="var(--pin-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/></g></svg></div>
-            <div class="wn-stat-pill">12</div>
+      <div class="wn-slide-art wn-tall">
+        <div class="wn-upvote-demo">
+          <div class="wn-upvote-badge-demo" id="wnUpvoteBadgeDemo">
+            <div class="wn-pts-tag">+5</div>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M7 11v10M2 13v6a2 2 0 0 0 2 2h12.3a2 2 0 0 0 2-1.6l1.4-7A2 2 0 0 0 17.7 10H13V5a2 2 0 0 0-2-2L7 11"/></svg>
           </div>
-          <div class="wn-art-fill-wrap">
-            <div class="wn-art-fill-pin">
-              <svg viewBox="0 0 48 48"><g transform="translate(4.8,5.1) scale(0.8)"><path fill="none" stroke="var(--pin-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/></g></svg>
-              <div class="wn-fill-mask"><svg viewBox="0 0 48 48"><g transform="translate(4.8,5.1) scale(0.8)"><path fill="var(--ink-strong)" stroke="var(--pin-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" d="M24 8C14 8 7 14.5 7 23c0 5.5 3.3 10.3 8.3 13 -0.4 2.6-1.6 5-3.5 6.8 3.3-0.2 6.4-1.5 8.9-3.6 1.1 0.2 2.2 0.3 3.3 0.3 10 0 17-6.5 17-15S34 8 24 8z"/></g></svg></div>
-            </div>
-            <div class="wn-stat-pill wn-highlight">99+</div>
+          <div class="wn-pinfill-wrap">
+            <div class="wn-pinfill" id="wnUpvotePinFill"></div>
+            <div class="wn-pinfill-count" id="wnUpvotePinFillCount">3 upvotes</div>
           </div>
         </div>
       </div>
       <div class="wn-eyebrow">Relate to it?</div>
-      <div class="wn-title">Upvote it</div>
-      <div class="wn-body">Tap once. Watch the count grow &mdash; see how many others feel the same.</div>
+      <div class="wn-title">Upvote it &mdash; and watch it fill in</div>
+      <div class="wn-body">Tap +5 and the badge flashes green, then fades &mdash; its one job done. The pin itself keeps the score, filling in like a water level as votes come in.</div>
     </div>
 
-    <div class="wn-slide">
-      <div class="wn-slide-art">
-        <div class="wn-swipe-stack">
-          <div class="wn-swipe-card wn-swipe-card-back2"></div>
-          <div class="wn-swipe-card wn-swipe-card-back1"></div>
-          <div class="wn-swipe-card wn-swipe-card-front">
-            <div class="wn-swipe-arrows">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
-            </div>
+    <div class="wn-slide" id="wnSlideSwipe">
+      <div class="wn-slide-art wn-tall">
+        <div class="wn-swipe-stack" id="wnSwipeStack">
+          <div class="wn-swipe-peek" id="wnSwipePeek2"></div>
+          <div class="wn-swipe-peek" id="wnSwipePeek1"></div>
+          <div class="wn-swipe-card" id="wnSwipeFront">
+            <div class="wn-swipe-tag" id="wnSwipeFrontTag">Known Issue &middot; Civic</div>
+            <div class="wn-swipe-headline" id="wnSwipeFrontHeadline">HSR Layout Garbage Pile-Up</div>
+            <div class="wn-swipe-src">Multiple sources</div>
+          </div>
+          <div class="wn-swipe-dir wn-left">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+            <span>Next</span>
+          </div>
+          <div class="wn-swipe-dir wn-right">
+            <span>Previous</span>
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>
           </div>
         </div>
       </div>
-      <div class="wn-eyebrow">Keep going</div>
-      <div class="wn-title">Swipe for the next story</div>
-      <div class="wn-body">Left or right &mdash; more stories nearby, one swipe away.</div>
+      <div class="wn-eyebrow">One more move</div>
+      <div class="wn-title">Swipe left for next, right for previous</div>
+      <div class="wn-body">The stack moves as one &mdash; swipe left and the whole row shifts forward; swipe right and it eases back to reveal the one before.</div>
     </div>
 
   </div>
@@ -7167,6 +7176,194 @@ function maybeShowWhatsNewCarousel(onClose) {
   wnCardEl.classList.add('show');
   return true;
 }
+
+// wn-slide 2 demo: the REAL megaphone Lottie — active loop vs. the real
+// "seen" treatment (frozen mid-frame via goToAndStop + the live app's own
+// .viral-lottie-seen grayscale/opacity), copying paintActive()/paintDot().
+(function () {
+  const box = document.getElementById('wnViralLottieBox');
+  const label = document.getElementById('wnViralStateLabel');
+  const slide = document.getElementById('wnSlideViral');
+  if (!box || !label || !slide) return;
+  const data = JSON.parse(document.getElementById('viralMegaphoneData').textContent);
+  let anim = null;
+  let seen = false;
+
+  function destroyAnim() { if (anim) { anim.destroy(); anim = null; } }
+  function playActive() {
+    box.classList.remove('viral-lottie-seen');
+    destroyAnim();
+    anim = lottie.loadAnimation({ container: box, renderer: 'svg', loop: true, autoplay: true, animationData: data });
+  }
+  function playSeen() {
+    destroyAnim();
+    box.classList.add('viral-lottie-seen');
+    anim = lottie.loadAnimation({ container: box, renderer: 'svg', loop: false, autoplay: false, animationData: data });
+    anim.addEventListener('DOMLoaded', () => anim.goToAndStop(Math.floor(anim.totalFrames / 2), true));
+  }
+  function toggle() {
+    seen = !seen;
+    label.classList.toggle('wn-seen', seen);
+    label.textContent = seen ? 'Already seen' : 'Live now';
+    seen ? playSeen() : playActive();
+  }
+
+  let timer = null;
+  function start() { playActive(); if (!timer) timer = setInterval(toggle, 2200); }
+  function stop() { clearInterval(timer); timer = null; destroyAnim(); }
+  const obs = new IntersectionObserver((entries) => {
+    entries.forEach((e) => (e.isIntersecting ? start() : stop()));
+  }, { threshold: 0.6, root: wnCardEl });
+  obs.observe(slide);
+})();
+
+// wn-slide 3 demo: the two REAL, independent upvote mechanics.
+// (a) #patternUpvote: a one-shot flash to green, then .gone (fades out)
+//     ~950ms later, then resets — it never stays visibly green on revisit.
+// (b) the pattern pin's own icon: patternIconSvg()'s exact gradient/
+//     waterline technique, cycling the real thresholds (0% under 5,
+//     42% at 5-24, 100% at 25+).
+(function () {
+  const badge = document.getElementById('wnUpvoteBadgeDemo');
+  const pinFill = document.getElementById('wnUpvotePinFill');
+  const pinCount = document.getElementById('wnUpvotePinFillCount');
+  if (!badge || !pinFill || !pinCount) return;
+
+  function fillLevel(upvotes) {
+    if (upvotes >= 25) return 1;
+    if (upvotes >= 5) return 0.42;
+    return 0;
+  }
+  function wnPatternIconSvg(upvotes) {
+    const level = fillLevel(upvotes);
+    let fillLayer = '';
+    if (level > 0) {
+      const top = (level * 100).toFixed(0);
+      const waterline = Math.max(0, level * 100 - 2).toFixed(0);
+      fillLayer = `<defs><linearGradient id="wnPatfillDemo" x1="0" y1="1" x2="0" y2="0">
+          <stop offset="0%" stop-color="var(--ink-strong)"/>
+          <stop offset="${waterline}%" stop-color="var(--ink-strong)"/>
+          <stop offset="${waterline}%" stop-color="#c9916a"/>
+          <stop offset="${top}%" stop-color="#c9916a"/>
+          <stop offset="${top}%" stop-color="transparent"/>
+          <stop offset="100%" stop-color="transparent"/>
+        </linearGradient></defs>
+        <g transform="translate(4.8,5.1) scale(0.8)"><path fill="url(#wnPatfillDemo)" stroke="none" d="${PATTERN_ICON_PATH}"/></g>`;
+    }
+    return `<svg viewBox="0 0 48 48" fill="none" stroke="var(--pin-ink)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+      ${fillLayer}
+      <g transform="translate(4.8,5.1) scale(0.8)"><path d="${PATTERN_ICON_PATH}"/></g>
+    </svg>`;
+  }
+
+  const STEPS = [3, 12, 31]; // under-5, 5-24, 25+ — the three real thresholds
+  let stepIdx = 0;
+  function renderPin() {
+    const upvotes = STEPS[stepIdx];
+    pinFill.innerHTML = wnPatternIconSvg(upvotes);
+    pinCount.textContent = `${upvotes} upvote${upvotes === 1 ? '' : 's'}`;
+  }
+  function advancePin() {
+    pinFill.style.opacity = '0';
+    pinCount.style.opacity = '0';
+    setTimeout(() => {
+      stepIdx = (stepIdx + 1) % STEPS.length;
+      renderPin();
+      pinFill.style.opacity = '1';
+      pinCount.style.opacity = '1';
+    }, 250);
+  }
+
+  function voteCycle() {
+    badge.classList.remove('wn-gone');
+    badge.classList.add('wn-voted');
+    setTimeout(() => badge.classList.add('wn-gone'), 950);
+    setTimeout(() => { badge.classList.remove('wn-voted', 'wn-gone'); advancePin(); }, 2300);
+  }
+
+  let timer = null;
+  function start() { renderPin(); if (!timer) timer = setInterval(voteCycle, 3000); }
+  function stop() { clearInterval(timer); timer = null; }
+  const obs = new IntersectionObserver((entries) => {
+    entries.forEach((e) => (e.isIntersecting ? start() : stop()));
+  }, { threshold: 0.6, root: wnCardEl });
+  obs.observe(badge.closest('.wn-slide'));
+})();
+
+// wn-slide 4 demo: the real 3-layer stack. Both directions use the same
+// "conveyor" idea as the live swipeStep() — the exiting front card flies
+// off (left for next, right for previous) WHILE both peek cards advance
+// one slot in the same move, so the card that was sitting behind is what
+// visibly becomes the new front — not the departed card flying back in.
+(function () {
+  const front = document.getElementById('wnSwipeFront');
+  const peek1 = document.getElementById('wnSwipePeek1');
+  const peek2 = document.getElementById('wnSwipePeek2');
+  const tagEl = document.getElementById('wnSwipeFrontTag');
+  const headlineEl = document.getElementById('wnSwipeFrontHeadline');
+  const slide = document.getElementById('wnSlideSwipe');
+  if (!front || !peek1 || !peek2 || !slide) return;
+
+  const ITEMS = [
+    { tag: 'Known Issue · Civic', headline: 'HSR Layout Garbage Pile-Up' },
+    { tag: 'Known Issue · Civic', headline: 'Agara Lake Pollution Returns' },
+  ];
+  let pos = 0;
+
+  const EASE_IN = 'cubic-bezier(.55,.055,.675,.19)';   // power2.in
+  const REST_FRONT = 'translate(-50%, -50%)';
+  const REST_PEEK1 = 'translate(-50%, -50%) translate(7px, -9px) rotate(2.2deg) scale(0.96)';
+  const REST_PEEK2 = 'translate(-50%, -50%) translate(-9px, -16px) rotate(-3deg) scale(0.9)';
+  const EXIT_LEFT = 'translate(-50%, -50%) translateX(-220px) rotate(-8deg)';
+  const EXIT_RIGHT = 'translate(-50%, -50%) translateX(220px) rotate(8deg)';
+
+  function setT(el, dur, ease) { el.style.transition = `transform ${dur}s ${ease}`; }
+  function setContent(item) { tagEl.textContent = item.tag; headlineEl.textContent = item.headline; }
+
+  function swipeForward() {
+    setT(front, 0.22, EASE_IN); front.style.transform = EXIT_LEFT;
+    setT(peek1, 0.22, EASE_IN); peek1.style.transform = REST_FRONT;
+    setT(peek2, 0.22, EASE_IN); peek2.style.transform = REST_PEEK1;
+    setTimeout(() => {
+      pos = (pos + 1) % ITEMS.length;
+      setContent(ITEMS[pos]);
+      setT(front, 0, 'linear'); front.style.transform = REST_FRONT;
+      setT(peek1, 0, 'linear'); peek1.style.transform = REST_PEEK1;
+      setT(peek2, 0, 'linear'); peek2.style.transform = REST_PEEK2;
+    }, 220);
+  }
+
+  function swipeBackward() {
+    setT(front, 0.22, EASE_IN); front.style.transform = EXIT_RIGHT;
+    setT(peek1, 0.22, EASE_IN); peek1.style.transform = REST_FRONT;
+    setT(peek2, 0.22, EASE_IN); peek2.style.transform = REST_PEEK1;
+    setTimeout(() => {
+      pos = (pos - 1 + ITEMS.length) % ITEMS.length;
+      setContent(ITEMS[pos]);
+      setT(front, 0, 'linear'); front.style.transform = REST_FRONT;
+      setT(peek1, 0, 'linear'); peek1.style.transform = REST_PEEK1;
+      setT(peek2, 0, 'linear'); peek2.style.transform = REST_PEEK2;
+    }, 220);
+  }
+
+  let tick = 0;
+  function step() {
+    tick % 2 === 0 ? swipeForward() : swipeBackward();
+    tick++;
+  }
+
+  let timer = null;
+  function start() {
+    peek1.style.transform = REST_PEEK1;
+    peek2.style.transform = REST_PEEK2;
+    if (!timer) timer = setInterval(step, 2400);
+  }
+  function stop() { clearInterval(timer); timer = null; }
+  const obs = new IntersectionObserver((entries) => {
+    entries.forEach((e) => (e.isIntersecting ? start() : stop()));
+  }, { threshold: 0.6, root: wnCardEl });
+  obs.observe(slide);
+})();
 
 // ---------------- first-run walkthrough ----------------
 // Prototyped and approved as an artifact first:
