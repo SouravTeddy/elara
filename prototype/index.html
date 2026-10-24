@@ -5325,6 +5325,12 @@ function setPatternStep(pinId, step) {
   if (step >= 2 && pinId) {
     renderPatternSheet(pinId);
     renderPatternBadges(pinId);
+    // Same reasoning as the regular sheet's flyToAbovePanel call: without
+    // this the pin can land behind #patternSheet once it covers the
+    // bottom of the screen. Measured after renderPatternSheet so the
+    // panel's height already reflects this pattern's real content.
+    const patternMarker = markers.find(m => m.item.id === pinId);
+    if (patternMarker) flyToAbovePanel(patternMarker.marker.getLngLat(), { panelEl: patternSheetEl });
     if (PATTERN_DATA[pinId].hasNewEpisode) {
       markPatternEpisodeSeen(pinId);
       document.getElementById('patternCalloutNewBadge').style.display = 'none';
@@ -6042,6 +6048,21 @@ let currentSwipePos = 0;
 // the camera afterward, it never touches zoom again (see swipeStep).
 const SWIPE_DETAIL_ZOOM = 13.5;
 
+// Centers the map on `center` while keeping it visible ABOVE whichever
+// bottom panel is about to cover the screen (regular sheet, pattern
+// sheet) — without this, a newly-opened or swiped-to pin lands dead
+// center, which more often than not is right behind the panel. The
+// panels are content-sized (no fixed height), so `panelEl` is measured
+// live at call time rather than using one hardcoded offset for every
+// panel type.
+function flyToAbovePanel(center, { zoom, duration = 500, panelEl } = {}) {
+  const panelH = panelEl ? panelEl.getBoundingClientRect().height : 0;
+  const opts = { center, duration, essential: true };
+  if (zoom !== undefined) opts.zoom = zoom;
+  if (panelH > 0) opts.offset = [0, -(panelH / 2)];
+  map.flyTo(opts);
+}
+
 function openSheet(item, pinOuterEl, { viaSwipe = false } = {}) {
   // Defensive, not redundant with the regular-pin click handler's own
   // call: that one only runs on a direct tap. Swiping calls openSheet
@@ -6052,18 +6073,24 @@ function openSheet(item, pinOuterEl, { viaSwipe = false } = {}) {
   // which path got here.
   closePatternOverlay();
   if (!viaSwipe) {
-    // A genuinely new tap on the map: lock the camera onto this pin at the
-    // fixed detail zoom and build a fresh nearest-neighbor path from here.
-    // Done BEFORE fillSheetContent (which renders the peek stack off
-    // currentSwipePath) — building it after left the very first sheet of
-    // a session rendering peek cards against the still-empty initial
-    // path, so the stack silently didn't appear until the next tap.
-    map.flyTo({ center: item._pos, zoom: SWIPE_DETAIL_ZOOM, duration: 900, essential: true });
+    // A genuinely new tap on the map: build a fresh nearest-neighbor path
+    // from here. Done BEFORE fillSheetContent (which renders the peek
+    // stack off currentSwipePath) — building it after left the very first
+    // sheet of a session rendering peek cards against the still-empty
+    // initial path, so the stack silently didn't appear until the next tap.
     currentSwipePath = buildSwipePath(item);
     currentSwipePos = 0;
   }
 
   fillSheetContent(item, pinOuterEl);
+
+  if (!viaSwipe) {
+    // Lock the camera onto this pin at the fixed detail zoom, offset
+    // above #sheet (now sized for this item's real content) so the pin
+    // doesn't land behind the panel that's about to cover the bottom of
+    // the screen.
+    flyToAbovePanel(item._pos, { zoom: SWIPE_DETAIL_ZOOM, duration: 900, panelEl: sheetEl });
+  }
 
   backdropEl.classList.add('open');
   gsap.killTweensOf(sheetEl);
@@ -6245,7 +6272,11 @@ function swipeStep(direction) {
   const nextPin = markers.find(m => m.item.id === nextItem.id);
 
   // Center-only pan — no zoom key, so SWIPE_DETAIL_ZOOM stays locked.
-  if (nextPin) map.flyTo({ center: nextPin.marker.getLngLat(), duration: 500, essential: true });
+  // Offset above #sheet so the next pin doesn't land behind the panel —
+  // measured off the sheet's CURRENT content (the new item's content
+  // lands moments later, inside the tween below), close enough in
+  // practice since consecutive cards' heights rarely differ by much.
+  if (nextPin) flyToAbovePanel(nextPin.marker.getLngLat(), { duration: 500, panelEl: sheetEl });
 
   gsap.killTweensOf(sheetEl);
   if (direction === 1) {
