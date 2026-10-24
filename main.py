@@ -1,6 +1,7 @@
 from __future__ import annotations
 import logging
 import os
+import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 
@@ -19,6 +20,7 @@ from crawler.retention import is_stale_row, prune_stale_events
 from crawler.scheduler import register_crawl_jobs
 from crawler.user_status import sync_user_status
 from db.supabase_client import get_supabase_client
+from patterns.retention import prune_stale_viral_picks
 from share import render_share_page
 from share_image import render_share_image
 
@@ -131,6 +133,22 @@ async def lifespan(app: FastAPI):
             trigger="interval",
             minutes=24 * 60,
             id="sync_user_status",
+            replace_existing=True,
+            next_run_time=datetime.now(),
+        )
+        # Same cadence/pattern as prune_stale_events above. Picking a viral
+        # theme has no seeder step by design (see patterns/CONTENT_RULES.md
+        # rule 3) — a picked viral theme never naturally leaves the review
+        # queue the way a seeded recurring-pattern one does, so without this
+        # it just accumulates as dead clutter forever (confirmed live: 11 of
+        # 16 picked viral themes were week-old leftovers from before this
+        # existed). Only 'picked' viral themes age out — an undecided 'new'
+        # one is a separate question this job doesn't touch.
+        _scheduler.add_job(
+            prune_stale_viral_picks,
+            trigger="interval",
+            minutes=24 * 60,
+            id="prune_stale_viral_picks",
             replace_existing=True,
             next_run_time=datetime.now(),
         )
@@ -309,6 +327,48 @@ def share_preview_image(story_id: str) -> Response:
     return Response(content=png_bytes, media_type="image/png")
 
 
+def _fetch_pattern(pattern_id: str) -> dict | None:
+    """Same shape _fetch_story returns (headline/subtitle/category/
+    neighborhood/source_url), adapted from city_patterns' own column names
+    so render_share_page/render_share_image can stay generic instead of
+    growing a city_patterns-specific branch."""
+    supabase = get_supabase_client()
+    if supabase is None:
+        return None
+    try:
+        response = supabase.table("city_patterns").select("*").eq("id", pattern_id).limit(1).execute()
+        if not response.data:
+            return None
+        row = response.data[0]
+        return {
+            "headline": row.get("headline") or row.get("place_label"),
+            "subtitle": row.get("frame") or "",
+            "category": row.get("category_hint") or "civic",
+            "neighborhood": row.get("place_label") or "",
+            "source_url": None,  # a pattern has many sources, not one canonical link — falls back to APP_URL
+        }
+    except Exception:
+        logger.warning("_fetch_pattern: lookup failed for pattern_id=%s", pattern_id, exc_info=True)
+        return None
+
+
+@app.get("/s/pattern/{pattern_id}", response_class=HTMLResponse)
+def share_pattern_preview(pattern_id: str, request: Request) -> str:
+    """Same public no-app-required preview as share_preview, for a pattern
+    pin's "Known Issue" story instead of a single city_events article."""
+    image_url = f"{str(request.base_url).rstrip('/')}/s/pattern/{pattern_id}/image.png"
+    return render_share_page(_fetch_pattern(pattern_id), image_url)
+
+
+@app.get("/s/pattern/{pattern_id}/image.png")
+def share_pattern_preview_image(pattern_id: str) -> Response:
+    item = _fetch_pattern(pattern_id)
+    if item is None:
+        item = {"headline": "This story isn't around anymore", "subtitle": "", "category": "civic", "neighborhood": None}
+    png_bytes = render_share_image(item)
+    return Response(content=png_bytes, media_type="image/png")
+
+
 @app.get("/city/{city_id}/neighborhoods")
 def city_neighborhoods(city_id: str) -> list[dict]:
     try:
@@ -327,13 +387,54 @@ COST_LADDER = [20, 200, 1000, 4000, 10000, 20000]
 
 # Generous but bounded — a real person reading pins can't realistically
 # exceed this; a script hammering /track can't get unlimited points by
-# spamming point_earned events past this rate, since points earned beyond
-# it are simply rejected rather than recorded.
+# spamming point-granting events past this rate, since events earned beyond
+# it are simply rejected rather than recorded. Applied to every event_type
+# that awards points via /track (see _track_rate_limited and its call sites
+# below) — this used to only guard point_earned, which left share_news,
+# pattern_upvote, and share_pattern free to farm at any rate as long as
+# each call used a fresh story_id/pattern_id to dodge the per-item unique
+# index. A per-item dedup stops a device re-claiming the SAME item; this
+# rate limit is what actually bounds how many DIFFERENT (real or fake)
+# items one device can claim per minute.
 MAX_POINT_EVENTS_PER_MINUTE = 20
+
+
+def _track_rate_limited(supabase, device_id: str, event_type: str) -> bool:
+    one_min_ago = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    recent = (
+        supabase.table("app_events")
+        .select("id", count="exact")
+        .eq("device_id", device_id)
+        .eq("event_type", event_type)
+        .gte("created_at", one_min_ago)
+        .execute()
+    )
+    return (recent.count or 0) >= MAX_POINT_EVENTS_PER_MINUTE
+
+
+# In-memory, per-process sliding-window limiter for endpoints that aren't
+# keyed by an app_events row (so _track_rate_limited's DB-backed approach
+# doesn't apply) — /migrate and /referral. Fine for this single-instance
+# deployment (see Procfile: one `uvicorn main:app` process); resets on
+# restart/redeploy, which just means a fresh window, not an exploitable gap,
+# since a redeploy isn't something an attacker controls.
+_rate_limit_buckets: dict[str, list[float]] = {}
+
+
+def _ip_rate_limited(key: str, max_per_window: int, window_seconds: int) -> bool:
+    now = time.monotonic()
+    bucket = _rate_limit_buckets.setdefault(key, [])
+    cutoff = now - window_seconds
+    while bucket and bucket[0] < cutoff:
+        bucket.pop(0)
+    if len(bucket) >= max_per_window:
+        return True
+    bucket.append(now)
+    return False
 
 _KNOWN_EVENT_TYPES = {
     "session_start", "point_earned", "city_unlock", "feedback_click", "about_us_click",
-    "share_app_click", "share_news", "city_switch", "x_follow_claim",
+    "share_app_click", "share_news", "city_switch",
     # Broader interaction coverage — none of these award points or touch
     # points/unlocked_count, they're pure analytics rows (see the plain
     # else-branch at the bottom of track_event, which just inserts and
@@ -342,12 +443,17 @@ _KNOWN_EVENT_TYPES = {
     "story_open", "source_click", "topic_filter_toggle", "near_me_used",
     "points_panel_open", "unlock_cta_click", "menu_open",
     "copy_app_link_click", "privacy_click", "terms_click", "onboarding_city_selected",
-    "delete_data_click", "x_follow_banner_dismiss",
+    "delete_data_click",
+    "pattern_upvote", "share_pattern",
+    # Pattern-pin equivalents of story_open/source_click above — same pure
+    # analytics coverage a regular news sheet already gets, just scoped to
+    # a pattern_id instead of a story_id.
+    "pattern_open", "pattern_source_click",
 }
 
 SHARE_NEWS_POINTS = 10
 REFERRAL_POINTS = 50
-X_FOLLOW_CLAIM_POINTS = 2000
+PATTERN_UPVOTE_POINTS = 5
 
 
 def _unlock_cost(unlocked_count: int) -> int:
@@ -384,13 +490,24 @@ def _referral_credits_count(supabase, device_id: str) -> int:
 
 
 @app.post("/migrate")
-def migrate_local_state(req: MigrateRequest) -> dict:
+def migrate_local_state(req: MigrateRequest, request: Request) -> dict:
     """One-time import of a device's pre-existing localStorage points into
     the server record. Only works while the server has no row for this
     device yet — once it exists, this is a no-op, so calling it again can't
     be used to reset/inflate a device's balance. Also doubles as the
     "check in on launch" call every device already makes, so this is where
     referral_credits_count rides along too."""
+    # device_id is entirely client-supplied with no identity proof behind
+    # it — without this, a script could loop with a fresh random device_id
+    # every call and mint unlimited brand-new accounts, each instantly
+    # getting up to COST_LADDER[-1] points and every city unlocked for
+    # free (the existing-device check below only stops re-running this for
+    # the SAME device, not a flood of new ones). IP-based since there's
+    # nothing else to key on here; generous enough for a real household
+    # setting up several devices behind one NAT.
+    if _ip_rate_limited(f"migrate:{request.client.host if request.client else 'unknown'}", max_per_window=10, window_seconds=3600):
+        return {"status": "rejected", "reason": "rate_limited", "points": 0, "unlocked_count": 0, "referral_credits_count": 0}
+
     supabase = get_supabase_client()
     if supabase is None:
         return {"status": "skipped", "points": req.points, "unlocked_count": req.unlocked_count, "referral_credits_count": 0}
@@ -470,16 +587,7 @@ def track_event(event: TrackEvent) -> dict:
     unlocked_count = row["unlocked_count"]
 
     if event.event_type == "point_earned":
-        one_min_ago = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
-        recent = (
-            supabase.table("app_events")
-            .select("id", count="exact")
-            .eq("device_id", event.device_id)
-            .eq("event_type", "point_earned")
-            .gte("created_at", one_min_ago)
-            .execute()
-        )
-        if (recent.count or 0) >= MAX_POINT_EVENTS_PER_MINUTE:
+        if _track_rate_limited(supabase, event.device_id, "point_earned"):
             return {"status": "rejected", "reason": "rate_limited", "points": points, "unlocked_count": unlocked_count}
         points += 1
 
@@ -508,6 +616,16 @@ def track_event(event: TrackEvent) -> dict:
         story_id = event.metadata.get("story_id")
         if not story_id:
             return {"status": "rejected", "reason": "missing_story_id", "points": points, "unlocked_count": unlocked_count}
+        # The per-(device, story) unique index below only stops a device
+        # re-claiming the SAME story; nothing previously stopped a script
+        # from looping with a fresh/fake story_id every call for unlimited
+        # points. Two defenses: real-story check, plus a rate limit that
+        # bounds how many DIFFERENT (real or fake) stories one device can
+        # claim per minute even if it keeps inventing new ids.
+        if _track_rate_limited(supabase, event.device_id, "share_news"):
+            return {"status": "rejected", "reason": "rate_limited", "points": points, "unlocked_count": unlocked_count}
+        if not _fetch_story(story_id):
+            return {"status": "rejected", "reason": "unknown_story_id", "points": points, "unlocked_count": unlocked_count}
         try:
             supabase.table("app_events").insert({
                 "device_id": event.device_id,
@@ -534,38 +652,83 @@ def track_event(event: TrackEvent) -> dict:
         supabase.table("app_users").upsert(user_row, on_conflict="device_id").execute()
         return {"status": "ok", "points": points, "unlocked_count": unlocked_count}
 
-    elif event.event_type == "x_follow_claim":
-        # +2,000, once ever per device — same atomic insert-first pattern
-        # as share_news above (see that comment for why check-then-insert
-        # is unsafe): the unique index on (device_id) WHERE event_type=
-        # 'x_follow_claim' (db/migrations/004_add_x_follow_claim_dedup.sql)
-        # is what actually enforces "once", not application logic. There's
-        # no server-side way to confirm the follow itself really happened —
-        # this only guarantees a given device can't claim the reward twice.
-        #
-        # Manual revert workflow (for a claim found to be fake, e.g. cross-
-        # checked against the real X follower list):
-        #   1. UPDATE app_users SET points = points - 2000 WHERE device_id = '<id>';
-        #   2. Leave the app_events row in place to permanently block a
-        #      re-claim from that device, OR delete it
-        #      (DELETE FROM app_events WHERE device_id = '<id>' AND
-        #      event_type = 'x_follow_claim') to let them claim again later
-        #      if they genuinely follow afterward — the frontend's own
-        #      "claimed" flag lives in that device's localStorage, not the
-        #      database, so clearing it there doesn't touch this, and the
-        #      next /track('x_follow_claim') call from that device is all
-        #      that's needed to re-sync its local flag once it fires again.
+    elif event.event_type == "pattern_upvote":
+        # +5, once per (device, pattern) — same atomic insert-first pattern
+        # as share_news (db/migrations/008_pattern_upvotes.sql). No human
+        # review gate here: unlike a pattern's headline/episodes, "does a
+        # real person relate to this" has no wrong answer for Claude to get
+        # near, there's nothing to review.
+        pattern_id = event.metadata.get("pattern_id")
+        if not pattern_id:
+            return {"status": "rejected", "reason": "missing_pattern_id", "points": points, "unlocked_count": unlocked_count}
+        # Same reasoning as share_news above — bounds how many fake
+        # pattern_ids one device can farm per minute even without the
+        # unique index catching a repeat. NOTE: unlike share_news, there's
+        # no real-pattern existence check here — the frontend's hand-copied
+        # pattern pins use slug ids (e.g. 'pt-agara') that don't match
+        # city_patterns' real UUID ids, so a strict check would reject
+        # every legitimate upvote too. Flagged separately; needs an id
+        # reconciliation before that check can be safely added.
+        if _track_rate_limited(supabase, event.device_id, "pattern_upvote"):
+            return {"status": "rejected", "reason": "rate_limited", "points": points, "unlocked_count": unlocked_count}
         try:
             supabase.table("app_events").insert({
                 "device_id": event.device_id,
-                "event_type": "x_follow_claim",
+                "event_type": "pattern_upvote",
                 "metadata": event.metadata,
+                "pattern_id": pattern_id,
             }).execute()
         except APIError as e:
             if e.code == "23505":
-                return {"status": "rejected", "reason": "already_claimed", "points": points, "unlocked_count": unlocked_count}
+                return {"status": "rejected", "reason": "already_upvoted", "points": points, "unlocked_count": unlocked_count}
             raise
-        points += X_FOLLOW_CLAIM_POINTS
+        points += PATTERN_UPVOTE_POINTS
+        # Not a single atomic increment (no DB function for it, and this
+        # project's convention elsewhere is plain select/update, not rpc) —
+        # a true race between two different devices upvoting the same
+        # pattern in the same instant could drop one increment. The count
+        # only drives a cosmetic pin fill-level, not anything security- or
+        # money-critical, so that's an acceptable cosmetic risk; the actual
+        # abuse vector (one device voting more than once) is what the
+        # unique index above fully closes.
+        pattern_row = supabase.table("city_patterns").select("upvotes").eq("id", pattern_id).limit(1).execute()
+        new_upvotes = (pattern_row.data[0]["upvotes"] if pattern_row.data else 0) + 1
+        supabase.table("city_patterns").update({"upvotes": new_upvotes}).eq("id", pattern_id).execute()
+        user_row = {
+            "device_id": event.device_id,
+            "points": points,
+            "unlocked_count": unlocked_count,
+            "last_seen": datetime.now(timezone.utc).isoformat(),
+            "status": "active",
+        }
+        if event.city is not None:
+            user_row["city"] = event.city
+        if event.platform:
+            user_row["platform"] = event.platform
+        supabase.table("app_users").upsert(user_row, on_conflict="device_id").execute()
+        return {"status": "ok", "points": points, "unlocked_count": unlocked_count, "upvotes": new_upvotes}
+
+    elif event.event_type == "share_pattern":
+        # +10 once per (device, pattern) — identical shape to share_news,
+        # just keyed by pattern_id instead of story_id (same migration as
+        # pattern_upvote above).
+        pattern_id = event.metadata.get("pattern_id")
+        if not pattern_id:
+            return {"status": "rejected", "reason": "missing_pattern_id", "points": points, "unlocked_count": unlocked_count}
+        if _track_rate_limited(supabase, event.device_id, "share_pattern"):
+            return {"status": "rejected", "reason": "rate_limited", "points": points, "unlocked_count": unlocked_count}
+        try:
+            supabase.table("app_events").insert({
+                "device_id": event.device_id,
+                "event_type": "share_pattern",
+                "metadata": event.metadata,
+                "pattern_id": pattern_id,
+            }).execute()
+        except APIError as e:
+            if e.code == "23505":
+                return {"status": "rejected", "reason": "already_shared", "points": points, "unlocked_count": unlocked_count}
+            raise
+        points += SHARE_NEWS_POINTS
         user_row = {
             "device_id": event.device_id,
             "points": points,
@@ -608,7 +771,7 @@ class ReferralRequest(BaseModel):
 
 
 @app.post("/referral")
-def credit_referral(req: ReferralRequest) -> dict:
+def credit_referral(req: ReferralRequest, request: Request) -> dict:
     """Called once by a NEW visitor's device when it opens the app via
     someone else's share link (?ref=<referrer_device_id>) — credits BOTH
     the referrer AND the caller (mutual, +50 each), which is why this
@@ -627,6 +790,28 @@ def credit_referral(req: ReferralRequest) -> dict:
     if req.referred_device_id == req.referrer_device_id:
         return {"status": "rejected", "reason": "self_referral"}
 
+    # Both device_ids are entirely client-supplied — without rate limiting,
+    # a script controlling both ends (its own referrer_device_id, plus a
+    # fresh random referred_device_id every call) could loop this for
+    # unbounded +50s, since the per-referred-device dedup below only stops
+    # re-claiming the SAME fake id, not minting new ones. Two keys: IP
+    # (catches bulk scripting from one source) and referrer_device_id
+    # (catches the same target account being farmed from multiple IPs).
+    client_ip = request.client.host if request.client else "unknown"
+    if _ip_rate_limited(f"referral_ip:{client_ip}", max_per_window=20, window_seconds=3600):
+        return {"status": "rejected", "reason": "rate_limited"}
+    if _ip_rate_limited(f"referral_referrer:{req.referrer_device_id}", max_per_window=20, window_seconds=3600):
+        return {"status": "rejected", "reason": "rate_limited"}
+
+    # NOTE: deliberately NOT requiring the referred device to already have
+    # an app_users row — checked the frontend's boot order first: the
+    # referral-capture IIFE (prototype/index.html, "Capture ?ref=... on
+    # load") fires immediately on script parse, before /migrate ever runs
+    # for this device. A brand-new visitor arriving via a referral link
+    # has NO prior footprint by definition, and _get_user_row below already
+    # handles that correctly (defaults to 0/0, then upserts a fresh row) —
+    # an existence check here would reject every real referral, not just
+    # fake ones.
     already_credited = (
         supabase.table("app_events")
         .select("id", count="exact")
