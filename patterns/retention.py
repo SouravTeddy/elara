@@ -49,3 +49,39 @@ def prune_stale_viral_picks(supabase_client=None, max_age_days: int = _MAX_PICKE
     deleted = len(response.data)
     logger.info("prune_stale_viral_picks: deleted %d rows older than %d days", deleted, max_age_days)
     return deleted
+
+
+_MAX_LIVE_VIRAL_PIN_AGE_DAYS = 7
+
+
+def prune_stale_live_viral_pins(supabase_client=None, max_age_days: int = _MAX_LIVE_VIRAL_PIN_AGE_DAYS) -> int:
+    """Delete live_viral_pins rows older than max_age_days (by created_at,
+    set once at publish time — see patterns/live_feed.py's publish_new_viral).
+
+    This is the "every viral pin auto-removed after 7 days" rule actually
+    being enforced on the LIVE map for the first time — the existing
+    prune_stale_viral_picks above only ever covered picked-but-never-
+    published themes sitting in the review queue; a static JS array baked
+    into prototype/index.html had no way to expire itself, so a viral pin
+    published before this table existed just stayed up indefinitely unless
+    someone manually edited the file. Same fresh-client-per-run reasoning
+    as prune_stale_events/prune_stale_viral_picks."""
+    client = supabase_client if supabase_client is not None else get_supabase_client()
+    if client is None:
+        logger.warning("prune_stale_live_viral_pins: no Supabase client available, skipping")
+        return 0
+
+    cutoff = (datetime.now(timezone.utc) - timedelta(days=max_age_days)).isoformat()
+    try:
+        response = (
+            client.table("live_viral_pins")
+            .delete()
+            .lt("created_at", cutoff)
+            .execute()
+        )
+    except Exception:
+        logger.exception("prune_stale_live_viral_pins: delete failed")
+        return 0
+    deleted = len(response.data)
+    logger.info("prune_stale_live_viral_pins: deleted %d rows older than %d days", deleted, max_age_days)
+    return deleted

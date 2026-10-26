@@ -64,6 +64,11 @@ def run_synthesis_for_approved(supabase, client) -> list[dict]:
         _write_synthesis_ok(supabase, pattern, result, entry)
         log.append(entry)
 
+    # See run_synthesis_for_approved_batched's identical comment — this is
+    # the automatic replacement for the old manual populate_patterns.py step.
+    from patterns.live_feed import publish_new_patterns
+    publish_new_patterns(supabase)
+
     return log
 
 
@@ -144,6 +149,14 @@ def run_synthesis_for_approved_batched(supabase, client) -> list[dict]:
         else:
             _write_synthesis_ok(supabase, pattern, result, entry)
         log.append(entry)
+
+    # Publishing to the live map is the automatic replacement for the old
+    # manual populate_patterns.py step — happens right here regardless of
+    # whether this function was called via the review-server endpoint or
+    # a direct script (both paths land here), so there's no separate
+    # "don't forget to publish" step to remember anymore.
+    from patterns.live_feed import publish_new_patterns
+    publish_new_patterns(supabase)
 
     return log
 

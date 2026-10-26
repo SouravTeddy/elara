@@ -276,14 +276,24 @@ def pick_theme(theme_id: str):
     supabase.table("city_discovery_themes").update({"status": "picked", "updated_at": "now()"}).eq("id", theme_id).execute()
 
     removed_news_pins = []
+    published = {"published": [], "skipped_duplicate": [], "skipped_no_neighborhood": []}
     if theme["theme_type"] == "viral_moment":
         source_links = {s.get("link") for s in (theme.get("source_results") or []) if s.get("link")}
         overlaps = find_overlapping_news_events(supabase, theme["city"], theme.get("neighborhood"), theme["theme_label"], source_links)
         for row in overlaps:
             supabase.table("city_events").delete().eq("id", row["id"]).execute()
             removed_news_pins.append({"id": row["id"], "headline": row.get("headline")})
+        # Picking IS the final human decision for viral (CONTENT_RULES.md
+        # rule 3 — no seed/approve gate like patterns have), so this is the
+        # right moment to publish to the live map. publish_new_viral scans
+        # every picked-but-unpublished theme, not just this one — cheap
+        # (a handful of DB rows, no Claude/Serper cost), and it means any
+        # earlier pick that for some reason never got published also
+        # catches up here instead of staying silently stuck.
+        from patterns.live_feed import publish_new_viral
+        published = publish_new_viral(supabase)
 
-    return {"ok": True, "removed_news_pins": removed_news_pins}
+    return {"ok": True, "removed_news_pins": removed_news_pins, "published_to_live_map": published}
 
 
 @app.post("/api/discovery/{theme_id}/skip")

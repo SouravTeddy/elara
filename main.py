@@ -20,7 +20,7 @@ from crawler.retention import is_stale_row, prune_stale_events
 from crawler.scheduler import register_crawl_jobs
 from crawler.user_status import sync_user_status
 from db.supabase_client import get_supabase_client
-from patterns.retention import prune_stale_viral_picks
+from patterns.retention import prune_stale_viral_picks, prune_stale_live_viral_pins
 from share import render_share_page
 from share_image import render_share_image
 
@@ -149,6 +149,17 @@ async def lifespan(app: FastAPI):
             trigger="interval",
             minutes=24 * 60,
             id="prune_stale_viral_picks",
+            replace_existing=True,
+            next_run_time=datetime.now(),
+        )
+        # The actual "7-day auto-remove" rule enforced on the live map
+        # itself — see prune_stale_live_viral_pins's own docstring for why
+        # this is new and prune_stale_viral_picks above was never this.
+        _scheduler.add_job(
+            prune_stale_live_viral_pins,
+            trigger="interval",
+            minutes=24 * 60,
+            id="prune_stale_live_viral_pins",
             replace_existing=True,
             next_run_time=datetime.now(),
         )
@@ -287,6 +298,82 @@ def city_feed(city: str = Query(...), offset: int = Query(0, ge=0)) -> list[dict
     # cutoff right now despite the job showing as scheduled). This filters
     # at read time regardless of what's actually still sitting in the table.
     return [row for row in response.data if not is_stale_row(row)]
+
+
+@app.get("/pattern-feed")
+def pattern_feed(city: str = Query(...)) -> list[dict]:
+    """Live-serving endpoint for pattern pins — replaces the old
+    REAL_EXTRA_PINS/PATTERN_DATA static arrays baked into
+    prototype/index.html. A pattern appears here the moment
+    patterns/live_feed.py's publish_new_patterns sets its
+    published_pin_id; it stops appearing the moment that row (or its
+    published_pin_id) is cleared — no app update needed either way, same
+    as /city-feed already works for regular news."""
+    from patterns.live_feed import build_episode_dict
+    from city.gazetteer import load_neighborhoods
+
+    supabase = get_supabase_client()
+    if supabase is None:
+        return []
+    patterns = (
+        supabase.table("city_patterns").select("*")
+        .eq("city", city)
+        .not_.is_("published_pin_id", "null")
+        .execute().data
+    )
+    if not patterns:
+        return []
+    try:
+        nb_by_id = {nb.id: nb for nb in load_neighborhoods(city)}
+    except ValueError:
+        nb_by_id = {}
+
+    pattern_ids = [p["id"] for p in patterns]
+    all_episodes = (
+        supabase.table("city_pattern_episodes").select("*")
+        .in_("pattern_id", pattern_ids)
+        .execute().data
+    )
+    episodes_by_pattern: dict[str, list[dict]] = {}
+    for e in all_episodes:
+        episodes_by_pattern.setdefault(e["pattern_id"], []).append(e)
+
+    result = []
+    for p in patterns:
+        nb = nb_by_id.get(p.get("neighborhood"))
+        if nb is None:
+            continue  # same as the old populate script — can't place a pin with no coordinates
+        result.append({
+            "id": p["published_pin_id"], "category": "pattern", "city": p["city"],
+            "neighborhood": nb.name, "lat": nb.lat, "lng": nb.lon,
+            "headline": p["headline"], "subtitle": p["frame"], "source_name": "Multiple Sources",
+            "tone": p.get("tone"), "categoryHint": p.get("category_hint"),
+            "upvotes": p.get("upvotes", 0),
+            "episodes": [build_episode_dict(e) for e in episodes_by_pattern.get(p["id"], [])],
+        })
+    return result
+
+
+@app.get("/viral-feed")
+def viral_feed(city: str = Query(...)) -> list[dict]:
+    """Live-serving endpoint for viral-moment pins — see pattern_feed's
+    docstring, same idea. Rows expire on their own via
+    prune_stale_live_viral_pins (7 days), so a stale viral pin
+    disappearing needs no app update either."""
+    supabase = get_supabase_client()
+    if supabase is None:
+        return []
+    rows = supabase.table("live_viral_pins").select("*").eq("city", city).execute().data
+    return [
+        {
+            "id": r["id"], "category": "viral", "city": r["city"],
+            "neighborhood": r.get("neighborhood"), "lat": r["lat"], "lng": r["lng"],
+            "headline": r["headline"], "subtitle": r["subtitle"],
+            "source_name": r["source_name"], "sources": r.get("sources") or [],
+            "badgeTag": r.get("badge_tag"),
+        }
+        for r in rows
+    ]
 
 
 def _fetch_story(story_id: str) -> dict | None:
