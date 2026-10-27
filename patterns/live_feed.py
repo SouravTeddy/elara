@@ -162,6 +162,12 @@ def publish_new_viral(supabase) -> dict:
     used_ids = set()
     for t in picked:
         if t["id"] in already_published_theme_ids:
+            # Already has a live pin (published by an earlier call) but
+            # never got its own status flipped — the same gap as the
+            # other two skip paths, just for the "normal" fast case where
+            # source_theme_id already links it. Without this, a theme
+            # published in an earlier run would sit at 'picked' forever.
+            supabase.table("city_discovery_themes").update({"status": "published"}).eq("id", t["id"]).execute()
             continue
         nb_name, lat, lon = _neighborhood_info(t["city"], t.get("neighborhood"))
         if nb_name is None:
@@ -169,6 +175,13 @@ def publish_new_viral(supabase) -> dict:
             continue
         if _is_duplicate(t["theme_label"], t["city"], existing_by_city):
             skipped_dup.append(t["theme_label"])
+            # Same real story as something already live, just reworded —
+            # resolved, not pending. Without this, a duplicate pick sat at
+            # 'picked' forever since it never reaches the insert below
+            # (the one place that used to set 'published'), permanently
+            # inflating the review queue's "All" count the same way the
+            # missing status-update bug did before this fix.
+            supabase.table("city_discovery_themes").update({"status": "published"}).eq("id", t["id"]).execute()
             continue
 
         seen_links, sources = set(), []
@@ -194,6 +207,11 @@ def publish_new_viral(supabase) -> dict:
             "badge_tag": None, "source_theme_id": t["id"],
         }).execute()
         existing_by_city.setdefault(t["city"], []).append(set(normalize_place_label(t["theme_label"]).split()))
+        # The actual bug fix: previously only live_viral_pins got written,
+        # leaving the source theme stuck at 'picked' forever — which is
+        # exactly what made the review page's "All" tab count grow stale
+        # over time (reported live: 224 shown when only 118 were real).
+        supabase.table("city_discovery_themes").update({"status": "published"}).eq("id", t["id"]).execute()
         published.append({"pin_id": pin_id, "theme_label": t["theme_label"], "city": t["city"]})
 
     return {"published": published, "skipped_duplicate": skipped_dup, "skipped_no_neighborhood": skipped_no_nb}
